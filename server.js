@@ -28,7 +28,7 @@ const pool = new Pool({
     rejectUnauthorized: false,
   },
 });
-
+await logAdminAction(email, "create_user", { name });
 ffmpeg.setFfmpegPath(ffmpegInstaller.path);
 // In-memory cache for video durations (key: file path, value: duration in seconds)
 const videoDurationCache = new NodeCache({ stdTTL: 60 * 60 }); // 1 hour TTL
