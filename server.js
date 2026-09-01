@@ -1054,6 +1054,317 @@ app.post("/reset-password", async (req, res) => {
     });
   }
 });
+
+// ======================================================
+// UPLOAD / UPDATE PROFILE IMAGE
+// multipart/form-data
+// Field name: image
+// ======================================================
+
+app.post(
+  "/users/profile-image",
+  requireAuth,
+  uploadProfile.single("image"),
+  async (req, res) => {
+
+    try {
+
+      const userId = req.user.id;
+      const bucket = "profile";
+
+      // --------------------------------------------------
+      // CHECK FILE
+      // --------------------------------------------------
+
+      if (!req.file) {
+        return res.status(400).json({
+          success: false,
+          error: "No file uploaded",
+        });
+      }
+
+      // --------------------------------------------------
+      // RESIZE + COMPRESS
+      // --------------------------------------------------
+
+      const resizedImage =
+        await sharp(req.file.buffer)
+          .resize(512, 512, {
+            fit: "cover",
+          })
+          .jpeg({
+            quality: 80,
+          })
+          .toBuffer();
+
+      // --------------------------------------------------
+      // CHECK FINAL SIZE
+      // --------------------------------------------------
+
+      if (resizedImage.length > 500 * 1024) {
+        return res.status(400).json({
+          success: false,
+          error: "Image exceeds 500 KB",
+        });
+      }
+
+      // --------------------------------------------------
+      // NEW FILE NAME
+      // --------------------------------------------------
+
+      const timestamp = Date.now();
+
+      const fileName =
+        `${userId}/profile-${timestamp}.jpg`;
+
+      // --------------------------------------------------
+      // LIST OLD PROFILE IMAGES
+      // --------------------------------------------------
+
+      const {
+        data: existingFiles,
+        error: listError,
+      } =
+        await supabaseAdmin.storage
+          .from(bucket)
+          .list(`${userId}/`);
+
+      if (listError) {
+        console.warn(
+          "Failed to list old avatars:",
+          listError.message
+        );
+      }
+
+      // --------------------------------------------------
+      // DELETE OLD PROFILE IMAGES
+      // --------------------------------------------------
+
+      if (
+        existingFiles &&
+        existingFiles.length > 0
+      ) {
+
+        const oldFilePaths =
+          existingFiles.map(
+            file =>
+              `${userId}/${file.name}`
+          );
+
+        const {
+          error: removeError,
+        } =
+          await supabaseAdmin.storage
+            .from(bucket)
+            .remove(oldFilePaths);
+
+        if (removeError) {
+          console.warn(
+            "Failed to delete old avatars:",
+            removeError.message
+          );
+        }
+      }
+
+      // --------------------------------------------------
+      // UPLOAD NEW IMAGE
+      // --------------------------------------------------
+
+      const {
+        error: uploadError,
+      } =
+        await supabaseAdmin.storage
+          .from(bucket)
+          .upload(
+            fileName,
+            resizedImage,
+            {
+              contentType: "image/jpeg",
+              upsert: true,
+            }
+          );
+
+      if (uploadError) {
+        throw uploadError;
+      }
+
+      // --------------------------------------------------
+      // UPDATE USERS TABLE
+      // --------------------------------------------------
+
+      const {
+        error: updateError,
+      } =
+        await supabaseAdmin
+          .from("users")
+          .update({
+            profile_image_url: fileName,
+          })
+          .eq("id", userId);
+
+      if (updateError) {
+        throw updateError;
+      }
+
+      // --------------------------------------------------
+      // SUCCESS
+      // --------------------------------------------------
+
+      return res.json({
+        success: true,
+        profile_image_path: fileName,
+        message: "Profile image updated",
+      });
+
+    } catch (err) {
+
+      console.error(
+        "Profile image upload error:",
+        err
+      );
+
+      return res.status(500).json({
+        success: false,
+        error:
+          err.message ||
+          "Internal server error",
+      });
+    }
+  }
+);
+
+
+// ======================================================
+// GET USER PROFILE
+// GET /users/profile
+// ======================================================
+
+app.get(
+  "/users/profile",
+  requireAuth,
+  async (req, res) => {
+
+    try {
+
+      const userId =
+        req.user?.id;
+
+      if (!userId) {
+        return res.status(401).json({
+          success: false,
+          error: "Unauthorized",
+        });
+      }
+
+      const BUCKET = "profile";
+
+      // --------------------------------------------------
+      // FETCH USER PROFILE
+      // --------------------------------------------------
+
+      const {
+        data: profile,
+        error: profileError,
+      } =
+        await supabaseAdmin
+          .from("users")
+          .select(`
+            id,
+            name,
+            email,
+            phone_number,
+            profile_image_url
+          `)
+          .eq("id", userId)
+          .single();
+
+      if (profileError) {
+        throw profileError;
+      }
+
+      // --------------------------------------------------
+      // GENERATE SIGNED IMAGE URL
+      // --------------------------------------------------
+
+      let profileImageUrl = null;
+
+      if (profile.profile_image_url) {
+
+        const {
+          data: signedData,
+          error: signedError,
+        } =
+          await supabaseAdmin.storage
+            .from(BUCKET)
+            .createSignedUrl(
+              profile.profile_image_url,
+              60 * 60
+            );
+
+        if (
+          !signedError &&
+          signedData
+        ) {
+
+          profileImageUrl =
+            signedData.signedUrl;
+
+        } else {
+
+          console.warn(
+            "Failed to generate signed URL:",
+            signedError?.message
+          );
+        }
+      }
+
+      // --------------------------------------------------
+      // RESPONSE
+      // --------------------------------------------------
+
+      return res.json({
+
+        success: true,
+
+        user: {
+
+          id:
+            profile.id,
+
+          email:
+            profile.email,
+
+          phone_number:
+            profile.phone_number,
+
+          name:
+            profile.name,
+
+          profile_image_url:
+            profileImageUrl,
+        },
+      });
+
+    } catch (err) {
+
+      console.error(
+        "GET /users/profile error:",
+        err
+      );
+
+      return res.status(500).json({
+
+        success: false,
+
+        error:
+          err.message ||
+          "Internal server error",
+      });
+    }
+  }
+);
+
+
 // ======================================================
 // UPDATE USER INFORMATION
 // ======================================================
