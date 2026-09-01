@@ -51,6 +51,25 @@ const uploadResultPdf = multer({
   },
 });
 // ======================================================
+// PDF UPLOAD
+// ======================================================
+
+const uploadPdf = multer({
+  storage: multer.memoryStorage(),
+
+  limits: {
+    fileSize: 50 * 1024 * 1024, // 50 MB
+  },
+
+  fileFilter: (req, file, cb) => {
+    if (file.mimetype === "application/pdf") {
+      cb(null, true);
+    } else {
+      cb(new Error("Only PDF files are allowed"));
+    }
+  },
+});
+// ======================================================
 // FIND RESULT BY ROLL NUMBER
 // ======================================================
 
@@ -2654,7 +2673,7 @@ app.post(
   "/admin/exams/:examId/sample-paper",
   requireAuth,
   requireAdminHierarchy(["admin", "subadmin"]),
-  uploadPdf.single("pdf"),
+  ,
   async (req, res) => {
     try {
       const { examId } = req.params;
