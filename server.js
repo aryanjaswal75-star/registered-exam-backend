@@ -399,51 +399,223 @@ app.post("/users", async (req, res) => {
     res.status(400).json({ success: false, error: err.message });
   }
 });
-/* =======================
-   LOGIN
-======================= */
+// ======================================================
+// LOGIN
+// Email OR Phone Number + Password
+// ======================================================
+
 app.post("/login", async (req, res) => {
   try {
-    const { email, password } = req.body;
-    if (!email || !password) throw new Error("Email & password required");
+    let { email, phone_number, password } = req.body;
 
-    // Login with Supabase
-    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) throw error;
-    if (!data.user || !data.session) throw new Error("Login failed");
+    email = email?.trim().toLowerCase() || null;
+    phone_number = phone_number?.trim() || null;
+    password = password?.trim() || null;
 
-    if (!data.user.email_confirmed_at) {
-      return res.status(401).json({ success: false, error: "Verify email first" });
+    // --------------------------------------------------
+    // PASSWORD REQUIRED
+    // --------------------------------------------------
+
+    if (!password) {
+      return res.status(400).json({
+        success: false,
+        error: "Password is required",
+      });
     }
 
-    // Fetch user profile
-    const { data: profile } = await supabase
+    // --------------------------------------------------
+    // EMAIL OR PHONE REQUIRED
+    // --------------------------------------------------
+
+    if (!email && !phone_number) {
+      return res.status(400).json({
+        success: false,
+        error: "Email or phone number is required",
+      });
+    }
+
+    // --------------------------------------------------
+    // BOTH EMAIL + PHONE PROVIDED
+    // BOTH MUST BELONG TO SAME USER
+    // --------------------------------------------------
+
+    if (email && phone_number) {
+      const { data: user, error: userError } =
+        await supabaseAdmin
+          .from("users")
+          .select("id, email, phone_number")
+          .eq("email", email)
+          .eq("phone_number", phone_number)
+          .maybeSingle();
+
+      if (userError) {
+        console.error(
+          "❌ Login user lookup:",
+          userError
+        );
+
+        return res.status(500).json({
+          success: false,
+          error: "Unable to process login",
+        });
+      }
+
+      if (!user) {
+        return res.status(401).json({
+          success: false,
+          error: "Invalid email/phone or password",
+        });
+      }
+    }
+
+    // --------------------------------------------------
+    // PHONE LOGIN
+    // Find email associated with phone number
+    // --------------------------------------------------
+
+    if (!email && phone_number) {
+      const { data: user, error: userError } =
+        await supabaseAdmin
+          .from("users")
+          .select("id, email, phone_number")
+          .eq("phone_number", phone_number)
+          .maybeSingle();
+
+      if (userError) {
+        console.error(
+          "❌ Phone login lookup:",
+          userError
+        );
+
+        return res.status(500).json({
+          success: false,
+          error: "Unable to process login",
+        });
+      }
+
+      if (!user || !user.email) {
+        return res.status(401).json({
+          success: false,
+          error: "Invalid phone number or password",
+        });
+      }
+
+      email = user.email;
+    }
+
+    // --------------------------------------------------
+    // EMAIL LOGIN
+    // --------------------------------------------------
+
+    const {
+      data,
+      error,
+    } = await supabase.auth.signInWithPassword({
+      email,
+      password,
+    });
+
+    if (error) {
+      console.error("❌ Supabase login error:", error);
+
+      return res.status(401).json({
+        success: false,
+        error: "Invalid email/phone or password",
+      });
+    }
+
+    if (!data.user || !data.session) {
+      return res.status(401).json({
+        success: false,
+        error: "Login failed",
+      });
+    }
+
+    // --------------------------------------------------
+    // EMAIL VERIFICATION
+    // --------------------------------------------------
+
+    if (!data.user.email_confirmed_at) {
+      return res.status(401).json({
+        success: false,
+        error: "Verify email first",
+      });
+    }
+
+    // --------------------------------------------------
+    // FETCH USER PROFILE
+    // --------------------------------------------------
+
+    const {
+      data: profile,
+      error: profileError,
+    } = await supabaseAdmin
       .from("users")
-      .select("id, name, phone_number") // include id + profile_image_url
+      .select(`
+        id,
+        name,
+        phone_number,
+        profile_image_url
+      `)
       .eq("id", data.user.id)
       .maybeSingle();
 
-    // Fetch latest active terms
-    const { data: activeTerms } = await supabase
+    if (profileError) {
+      console.error(
+        "❌ Profile lookup error:",
+        profileError
+      );
+    }
+
+    // --------------------------------------------------
+    // FETCH ACTIVE TERMS
+    // --------------------------------------------------
+
+    const {
+      data: activeTerms,
+      error: termsError,
+    } = await supabaseAdmin
       .from("terms_conditions")
       .select("id, version, content")
       .eq("is_active", true)
-      .order("created_at", { ascending: false })
+      .order("created_at", {
+        ascending: false,
+      })
       .limit(1)
-      .single();
+      .maybeSingle();
+
+    if (termsError) {
+      console.error(
+        "❌ Terms lookup error:",
+        termsError
+      );
+    }
+
+    // --------------------------------------------------
+    // CHECK TERMS ACCEPTANCE
+    // --------------------------------------------------
 
     let termsRequired = false;
     let termsVersion = null;
     let termsContent = null;
 
     if (activeTerms) {
-      // Check if user already accepted
-      const { data: acceptance } = await supabase
+      const {
+        data: acceptance,
+        error: acceptanceError,
+      } = await supabaseAdmin
         .from("user_terms_acceptance")
         .select("id")
         .eq("user_id", data.user.id)
         .eq("terms_id", activeTerms.id)
         .maybeSingle();
+
+      if (acceptanceError) {
+        console.error(
+          "❌ Terms acceptance lookup:",
+          acceptanceError
+        );
+      }
 
       if (!acceptance) {
         termsRequired = true;
@@ -452,24 +624,38 @@ app.post("/login", async (req, res) => {
       }
     }
 
-    // Respond with user ID and profile_image_url
-    res.json({
+    // --------------------------------------------------
+    // RESPONSE
+    // --------------------------------------------------
+
+    return res.json({
       success: true,
       message: "Login successful",
+
       access_token: data.session.access_token,
       refresh_token: data.session.refresh_token,
+
       user: {
-        id: profile?.id || data.user.id,         // ✅ return user ID
-        email,
+        id: profile?.id || data.user.id,
+        email: data.user.email,
         name: profile?.name || "",
-        phone_number: profile?.phone_number,
+        phone_number: profile?.phone_number || null,
+        profile_image_url:
+          profile?.profile_image_url || null,
       },
+
       terms_required: termsRequired,
       terms_version: termsVersion,
       terms_content: termsContent,
     });
+
   } catch (err) {
-    res.status(401).json({ success: false, error: err.message });
+    console.error("❌ /login error:", err);
+
+    return res.status(401).json({
+      success: false,
+      error: "Invalid email/phone or password",
+    });
   }
 });
 // GET /terms/latest (auth required)
@@ -599,7 +785,7 @@ app.post("/forgot-password", async (req, res) => {
       });
     }
 
-    let query = supabase
+    let query = supabaseAdmin
       .from("users")
       .select("id, email, phone_number");
 
