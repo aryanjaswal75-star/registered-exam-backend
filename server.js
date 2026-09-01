@@ -28,7 +28,19 @@ const pool = new Pool({
     rejectUnauthorized: false,
   },
 });
-await logAdminAction(email, "create_user", { name });
+async function logAdminAction(actor, action, metadata = {}) {
+  try {
+
+    return {
+      success: true
+    };
+  } catch (err) {
+    return {
+      success: false,
+      error: err.message
+    };
+  }
+}
 ffmpeg.setFfmpegPath(ffmpegInstaller.path);
 // In-memory cache for video durations (key: file path, value: duration in seconds)
 const videoDurationCache = new NodeCache({ stdTTL: 60 * 60 }); // 1 hour TTL
