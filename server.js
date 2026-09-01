@@ -1,280 +1,2125 @@
+// server.js
 import 'dotenv/config.js';
+import rateLimit from 'express-rate-limit';
 import express from 'express';
-import pkg from 'pg';
-import { v4 as uuidv4 } from 'uuid';
-
-const { Pool } = pkg;
-const app = express();
-app.use(express.json());
-
+import cors from 'cors';
+import { createClient } from '@supabase/supabase-js';
+import { v4 as uuidv4, validate as uuidValidate } from 'uuid';
+import sharp from 'sharp';
+import NodeCache from "node-cache";
+import multer from 'multer';
+import Razorpay from "razorpay";
+import crypto from "crypto";
+import path from 'path';
+import axios from "axios";
+import fs from 'fs';
+import { fileURLToPath } from 'url';
+import Tesseract from "tesseract.js"; // OCR library
+import ffmpeg from "fluent-ffmpeg"; // for video duration
+import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
+import pg from "pg";
+import PDFDocument from "pdfkit";
+import cron from "node-cron";
+const { Pool } = pg;
+const jwt = require("jsonwebtoken");
 const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
+  connectionString: process.env.SUPABASE_DB_URL,
+  ssl: {
+    rejectUnauthorized: false,
+  },
 });
 
-// =======================
-// Helper: Log admin actions
-// =======================
-async function logAdminAction(actor, action, meta = {}) {
-  await pool.query(
-    'INSERT INTO admin_audit(id, actor, action, meta, created_at) VALUES($1,$2,$3,$4,now())',
-    [uuidv4(), actor, action, meta]
+ffmpeg.setFfmpegPath(ffmpegInstaller.path);
+// In-memory cache for video durations (key: file path, value: duration in seconds)
+const videoDurationCache = new NodeCache({ stdTTL: 60 * 60 }); // 1 hour TTL
+
+// Temporary folder for resumable uploads
+const TMP_UPLOAD_DIR = path.resolve("tmp/uploads");
+// Ensure folder exists
+fs.mkdirSync(TMP_UPLOAD_DIR, { recursive: true });
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const app = express();
+
+app.use(cors({
+  origin: "*",
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization", "X-Admin-Key"],
+}));
+// ✅ MUST BE BEFORE EVERYTHING
+app.use("/razorpay/webhook", express.raw({ type: "application/json" }));
+app.use(express.json());
+// Rate limiter for auth & KYC endpoints
+const limiter = rateLimit({
+  windowMs: 1 * 60 * 1000, // 1 minute
+  max: 5,
+  message: { success: false, error: 'Too many requests, try again later.' },
+});
+app.use(['/login','/users', '/api/kyc/submit'], limiter);
+// 1️⃣ Allowed MIME types (must be **global**)
+const allowedTypes = ['image/jpeg', 'image/png', 'image/jpg'];
+// Trust proxy for correct client IP
+app.set('trust proxy', 1)
+
+/* =======================
+   SUPABASE SETUP
+======================= */
+if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY || !process.env.SUPABASE_ANON_KEY) {
+  console.error("❌ Missing Supabase env variables");
+  process.exit(1);
+}
+const supabaseAdmin = createClient(
+  process.env.SUPABASE_URL,
+  process.env.SUPABASE_SERVICE_KEY  // service role key
+);
+function getUserClient(token) {
+  return createClient(
+    process.env.SUPABASE_URL,
+    process.env.SUPABASE_ANON_KEY,
+    {
+      global: {
+        headers: {
+          Authorization: token, // ✅ no req here
+        },
+      },
+    }
   );
 }
 
-// =======================
-// USERS
-// =======================
-app.post('/users', async (req, res) => {
-  try {
-    const { id, email, name } = req.body;
+const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
+const supabaseAnon = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_ANON_KEY);
+/**
+ * Delete file safely (local or Supabase)
+ * @param {string} filePath - path or URL of file
+ * @param {object} options - { useSupabase: boolean, bucket: string }
+ */
+export async function deleteFile(filePath, options = { useSupabase: false, bucket: "" }) {
+  if (!filePath) return;
 
-    await pool.query('BEGIN');
-
-    await pool.query(
-      'INSERT INTO users(id, email, name, created_at) VALUES($1,$2,$3,now()) ON CONFLICT (id) DO NOTHING',
-      [id, email, name]
-    );
-
-    await pool.query(
-      'INSERT INTO wallets(user_id, currency, balance, updated_at) VALUES($1,$2,$3,now()) ON CONFLICT(user_id, currency) DO NOTHING',
-      [id, 'INR', 0]
-    );
-
-    await logAdminAction(email, 'create_user', { id, name });
-
-    await pool.query('COMMIT');
-    res.json({ success: true, message: 'User created with wallet' });
-  } catch (err) {
-    await pool.query('ROLLBACK');
-    res.status(400).json({ success: false, error: err.message });
+  if (options.useSupabase) {
+    const { error } = await supabase.storage.from(options.bucket).remove([filePath]);
+    if (error) console.error("Supabase delete error:", error);
+  } else {
+    fs.unlink(filePath, (err) => {
+      if (err) console.error("Failed to delete file:", filePath, err);
+    });
   }
-});
+}
+/**
+ * Update a file column in a table and delete old file if exists
+ */
+export async function updateFile({ db, table, recordId, newFilePath, fileColumn, storageOptions = { useSupabase: false, bucket: "" } }) {
+  const res = await db.query(`SELECT ${fileColumn} FROM ${table} WHERE id=$1`, [recordId]);
+  const oldFile = res.rows[0]?.[fileColumn];
 
-// =======================
-// DEPOSIT / WITHDRAW
-// =======================
-app.post('/transaction', async (req, res) => {
-  try {
-    const { user_id, type, amount, currency } = req.body;
-    if (!['deposit', 'withdraw'].includes(type)) throw new Error('Invalid type');
+  // Update the table
+  await db.query(`UPDATE ${table} SET ${fileColumn}=$1 WHERE id=$2`, [newFilePath, recordId]);
 
-    await pool.query('BEGIN');
-
-    const walletRes = await pool.query(
-      'SELECT * FROM wallets WHERE user_id=$1 AND currency=$2 FOR UPDATE',
-      [user_id, currency || 'INR']
-    );
-    if (!walletRes.rows[0]) throw new Error('Wallet not found');
-    const wallet = walletRes.rows[0];
-
-    const newBalance = type === 'deposit' ? wallet.balance + amount : wallet.balance - amount;
-    if (newBalance < 0) throw new Error('Insufficient balance');
-
-    await pool.query('UPDATE wallets SET balance=$1, updated_at=now() WHERE id=$2', [
-      newBalance,
-      wallet.id,
-    ]);
-
-    await pool.query(
-      'INSERT INTO transactions(id,user_id,type,amount,currency,status,created_at) VALUES($1,$2,$3,$4,$5,$6,now())',
-      [uuidv4(), user_id, type, amount, currency || 'INR', 'completed']
-    );
-
-    await logAdminAction(user_id, type, { amount, currency });
-
-    await pool.query('COMMIT');
-    res.json({ success: true, balance: newBalance });
-  } catch (err) {
-    await pool.query('ROLLBACK');
-    res.status(400).json({ success: false, error: err.message });
+  // Delete old file if exists and different
+  if (oldFile && oldFile !== newFilePath) {
+    await deleteFile(oldFile, storageOptions);
   }
-});
+}
+// Helper function to validate UUID (v4)
+function isUUID(uuid) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(uuid);
+}
+export function extractFilePath(publicUrl, bucket) {
+  if (!publicUrl) return null;
+  const parts = publicUrl.split(`/${bucket}/`);
+  return parts[1] || null;
+}
+/* =======================
+   RAZORPAY SETUP
+======================= */
+let razorpay = null;
+if (process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET) {
+  razorpay = new Razorpay({
+    key_id: process.env.RAZORPAY_KEY_ID,
+    key_secret: process.env.RAZORPAY_KEY_SECRET
+  });
+  console.log("✅ Razorpay enabled");
+} else console.log("⚠️ Razorpay disabled (no keys)");
+// Define role hierarchy
+const ROLE_HIERARCHY = {
+  admin: 4,
+  subadmin: 3,
+  manager: 2,
+  support: 1,
+  user: 0
+};
 
 // =======================
-// BUY TOKEN
+// AUTH MIDDLEWARE
 // =======================
-app.post('/buy', async (req, res) => {
+async function requireAuth(req, res, next) {
   try {
-    const { user_id, symbol, amount } = req.body;
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith("Bearer ")) {
+      return res.status(401).json({ success: false, error: "Unauthorized: missing token" });
+    }
 
-    await pool.query('BEGIN');
-    await pool.query('SELECT buy_token_by_amount($1,$2,$3)', [user_id, symbol, amount]);
-    await logAdminAction(user_id, 'buy_token', { symbol, amount });
-    await pool.query('COMMIT');
+    const token = authHeader.replace("Bearer ", "").trim();
 
-    res.json({ success: true, message: 'Token bought successfully' });
+    const { data, error } = await supabaseAnon.auth.getUser(token);
+    if (error || !data?.user) {
+      return res.status(401).json({ success: false, error: "Unauthorized: invalid token" });
+    }
+
+    req.user = data.user;
+
+    // Fetch roles once and attach
+    const roles = await getUserRoles(req.user.id);
+    req.user.roles = roles;
+    req.user.highest_role = getHighestRole(roles);
+
+    next();
   } catch (err) {
-    await pool.query('ROLLBACK');
-    res.status(400).json({ success: false, error: err.message });
+    console.error("[Auth] Exception:", err.message);
+    return res.status(500).json({ success: false, error: "Auth failed" });
   }
-});
+}
 
 // =======================
-// SELL TOKEN
+// ADMIN / HIERARCHY MIDDLEWARE
 // =======================
-app.post('/sell', async (req, res) => {
-  try {
-    const { user_id, symbol, quantity } = req.body;
+function requireAdminHierarchy(allowedRoles = []) {
+  return async (req, res, next) => {
+    try {
+      // requireAuth must run first
+      if (!req.user) {
+        return res.status(401).json({ success: false, error: "Unauthorized: no user info" });
+      }
 
-    await pool.query('BEGIN');
-    await pool.query('SELECT sell_token($1,$2,$3)', [user_id, symbol, quantity]);
-    await logAdminAction(user_id, 'sell_token', { symbol, quantity });
-    await pool.query('COMMIT');
+      const { roles, highest_role } = req.user;
 
-    res.json({ success: true, message: 'Token sold successfully' });
-  } catch (err) {
-    await pool.query('ROLLBACK');
-    res.status(400).json({ success: false, error: err.message });
+      if (!roles || roles.length === 0) {
+        return res.status(403).json({ success: false, error: "Not admin staff" });
+      }
+
+      if (!allowedRoles.includes(highest_role)) {
+        return res.status(403).json({ success: false, error: "Insufficient role" });
+      }
+
+      // Extra check for "admin" role
+      if (highest_role === "admin") {
+        const adminKey = req.headers["x-admin-key"];
+        if (!adminKey || adminKey !== process.env.ADMIN_KEY) {
+          return res.status(403).json({ success: false, error: "Admin key required" });
+        }
+      }
+
+      next();
+    } catch (err) {
+      console.error("[Admin] Exception:", err.message);
+      return res.status(500).json({ success: false, error: "Admin middleware failed" });
+    }
+  };
+}
+
+
+
+// Helper: check if manager can manage target role
+function canManageRole(managerRole, targetRole) {
+  return ROLE_HIERARCHY[managerRole] > ROLE_HIERARCHY[targetRole];
+}
+// =======================
+// Fetch roles safely, bypassing RLS
+// =======================
+async function getUserRoles(userId) {
+  const { data, error } = await supabase
+    .rpc("get_user_roles_safe", { p_user_id: userId });
+
+  if (error) throw error;
+
+  return (data || []).map(r => r.role); // no ": any"
+}
+
+
+// =======================
+// Helper: get highest role
+// =======================
+function getHighestRole(roles = []) {
+  const hierarchy = ["support", "manager", "subadmin", "admin"];
+  let highest = null;
+  for (const r of roles) {
+    if (!highest || hierarchy.indexOf(r) > hierarchy.indexOf(highest)) {
+      highest = r;
+    }
   }
-});
+  return highest;
+}
 
-// =======================
-// APPLY REVIEW PREMIUM
-// =======================
-app.post('/apply_review_premium', async (req, res) => {
-  try {
-    const { user_id } = req.body;
-    await pool.query('SELECT apply_review_premium($1)', [user_id]);
-    await logAdminAction(user_id, 'apply_review_premium');
-    res.json({ success: true, message: 'Review premium applied' });
-  } catch (err) {
-    res.status(400).json({ success: false, error: err.message });
+async function ensureUserExists(user_id) {
+  if (!user_id || !uuidValidate(user_id)) throw new Error("Invalid user_id");
+
+  const { data, error } = await supabase.from('users').select('id').eq('id', user_id).maybeSingle();
+  if (error) throw error;
+  if (!data) throw new Error("User does not exist");
+}
+async function updatePassword(newPassword) {
+  const { data, error } = await supabase.auth.updateUser({
+    password: newPassword
+  });
+
+  if (error) {
+    console.error("Error updating password:", error.message);
+    return { success: false, error: error.message };
   }
-});
+  
+  return { success: true, data };
+}
 
-// =======================
-// APPLY REFERRAL PREMIUM
-// =======================
-app.post('/apply_referral_premium', async (req, res) => {
+// ======================================================
+// MIDDLEWARE: Require Terms Accepted
+// ======================================================
+async function requireTermsAccepted(req, res, next) {
   try {
-    const { referrer_id, referee_id } = req.body;
-    await pool.query('SELECT apply_referral_premium($1,$2)', [referrer_id, referee_id]);
-    await logAdminAction(referrer_id, 'apply_referral_premium', { referee_id });
-    res.json({ success: true, message: 'Referral premium applied' });
-  } catch (err) {
-    res.status(400).json({ success: false, error: err.message });
-  }
-});
+    const userId = req.user.id;
 
-// =======================
-// PURCHASE PAID PLAN (₹99 / 30 days)
-// =======================
-app.post('/purchase_paid_plan', async (req, res) => {
-  try {
-    const { user_id, amount } = req.body;
-    if (!amount || amount !== 99) throw new Error('Invalid amount. Only ₹99 is accepted');
+    // Fetch latest active T&C
+    const { data: activeTerms, error: termsError } = await supabase
+      .from("terms_conditions")
+      .select("id, version, content")
+      .eq("is_active", true)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .single();
 
-    await pool.query('BEGIN');
-    await pool.query('SELECT purchase_paid_plan($1,$2)', [user_id, amount]);
-    await pool.query('COMMIT');
+    if (termsError || !activeTerms) {
+      console.error("Error fetching active T&C:", termsError);
+      return res.status(500).json({ success: false, error: "Terms not configured" });
+    }
 
-    res.json({ success: true, message: 'Paid plan purchased successfully. 30 days premium applied.' });
-  } catch (err) {
-    await pool.query('ROLLBACK');
-    res.status(400).json({ success: false, error: err.message });
-  }
-});
+    // Check if user already accepted
+    const { data: acceptance } = await supabase
+      .from("user_terms_acceptance")
+      .select("id")
+      .eq("user_id", userId)
+      .eq("terms_id", activeTerms.id)
+      .maybeSingle();
 
-// =======================
-// BALANCE & HOLDINGS
-// =======================
-app.get('/balance/:user_id', async (req, res) => {
-  try {
-    const { user_id } = req.params;
+    const accepted = !!acceptance;
 
-    const walletRes = await pool.query('SELECT currency, balance FROM wallets WHERE user_id=$1', [user_id]);
-    const userRes = await pool.query('SELECT is_premium, premium_expiry FROM users WHERE id=$1', [user_id]);
-    const userPremium = userRes.rows[0] || { is_premium: false, premium_expiry: null };
-
-    const tradesRes = await pool.query(
-      "SELECT symbol, SUM(quantity) AS total_qty, SUM(total_amount) AS total_spent " +
-      "FROM trades WHERE user_id=$1 AND status='active' GROUP BY symbol", [user_id]
-    );
-
-    const holdings = [];
-    for (const trade of tradesRes.rows) {
-      const tokenRes = await pool.query('SELECT price FROM tokens WHERE symbol=$1', [trade.symbol]);
-      const currentPrice = tokenRes.rows[0]?.price || 0;
-      holdings.push({
-        symbol: trade.symbol,
-        quantity: +trade.total_qty,
-        totalSpent: +trade.total_spent,
-        currentPrice,
-        value: +(trade.total_qty * currentPrice).toFixed(2),
+    if (!accepted) {
+      // Return 403 with T&C content for frontend to display
+      return res.status(403).json({
+        success: false,
+        error: "Terms & Conditions not accepted",
+        terms_required: true,
+        terms_version: activeTerms.version,
+        terms_content: activeTerms.content
       });
     }
 
+    // User has accepted, continue to route
+    next();
+  } catch (err) {
+    console.error("T&C validation error:", err.message);
+    return res.status(500).json({ success: false, error: "Terms validation failed" });
+  }
+}
+// Multer setup for memory storage
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 200 * 1024 * 1024 }, // max 200MB per chunk
+});
+
+// Multer setup for profile image (max 500 KB)
+const uploadProfile = multer({
+  storage: multer.memoryStorage(),
+  limits: {}, // 500 KB
+  fileFilter: (req, file, cb) => {
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/jpg'];
+    if (allowedTypes.includes(file.mimetype)) cb(null, true);
+    else cb(new Error("Only JPEG/PNG images are allowed"));
+  }
+});
+// POST /api/verify-admin-key
+app.post("/api/verify-admin-key", async (req, res) => {
+  try {
+    const { key } = req.body;
+    if (!key) return res.status(400).json({ success: false, error: "Missing key" });
+
+    const valid = key === process.env.ADMIN_KEY;
+    res.json({ success: valid });
+
+  } catch (err) {
+    console.error("Admin key verification error:", err.message);
+    res.status(500).json({ success: false, error: "Server error" });
+  }
+});
+
+/* =======================
+   CREATE USER (Supabase Auth + Users)
+======================= */
+app.post("/users", async (req, res) => {
+  try {
+    const { email, name, password } = req.body;
+
+    if (!email) {
+      return res.status(400).json({ success: false, error: "Missing email" });
+    }
+
+    // 1️⃣ Create user in Supabase Auth only
+    const { data: createData, error: authErr } = await supabase.auth.admin.createUser({
+      email,
+      password: password || Math.random().toString(36).slice(-12),
+      email_confirm: true,
+      user_metadata: { name } // trigger will insert into users table
+    });
+
+    if (authErr) {
+      if (authErr.message?.toLowerCase().includes("already")) {
+        return res.status(400).json({ success: false, error: "Email already exists" });
+      }
+      throw authErr;
+    }
+
+    // 2️⃣ Optional: log admin action
+    await logAdminAction(email, "create_user", { name });
+
+    // 3️⃣ Respond without exposing user_id
+    res.json({ success: true, message: "Account created" });
+
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+/* =======================
+   LOGIN
+======================= */
+app.post("/login", async (req, res) => {
+  try {
+    const { email, password } = req.body;
+    if (!email || !password) throw new Error("Email & password required");
+
+    // Login with Supabase
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) throw error;
+    if (!data.user || !data.session) throw new Error("Login failed");
+
+    if (!data.user.email_confirmed_at) {
+      return res.status(401).json({ success: false, error: "Verify email first" });
+    }
+
+    // Fetch user profile
+    const { data: profile } = await supabase
+      .from("users")
+      .select("id, name, phone_number") // include id + profile_image_url
+      .eq("id", data.user.id)
+      .maybeSingle();
+
+    // Fetch latest active terms
+    const { data: activeTerms } = await supabase
+      .from("terms_conditions")
+      .select("id, version, content")
+      .eq("is_active", true)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .single();
+
+    let termsRequired = false;
+    let termsVersion = null;
+    let termsContent = null;
+
+    if (activeTerms) {
+      // Check if user already accepted
+      const { data: acceptance } = await supabase
+        .from("user_terms_acceptance")
+        .select("id")
+        .eq("user_id", data.user.id)
+        .eq("terms_id", activeTerms.id)
+        .maybeSingle();
+
+      if (!acceptance) {
+        termsRequired = true;
+        termsVersion = activeTerms.version;
+        termsContent = activeTerms.content;
+      }
+    }
+
+    // Respond with user ID and profile_image_url
     res.json({
       success: true,
-      wallets: walletRes.rows,
-      holdings,
-      premium: { isPremium: userPremium.is_premium, expiry: userPremium.premium_expiry },
+      message: "Login successful",
+      access_token: data.session.access_token,
+      refresh_token: data.session.refresh_token,
+      user: {
+        id: profile?.id || data.user.id,         // ✅ return user ID
+        email,
+        name: profile?.name || "",
+        phone_number: profile?.phone_number,
+      },
+      terms_required: termsRequired,
+      terms_version: termsVersion,
+      terms_content: termsContent,
     });
   } catch (err) {
-    res.status(400).json({ success: false, error: err.message });
+    res.status(401).json({ success: false, error: err.message });
   }
 });
+// GET /terms/latest (auth required)
+app.get("/terms/latest", requireAuth, async (req, res) => {
+  const userId = req.user?.id;
+  if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
 
-// =======================
-// TRANSACTION HISTORY
-// =======================
-app.get('/transactions/:user_id', async (req, res) => {
   try {
-    const { user_id } = req.params;
-    const txRes = await pool.query(
-      'SELECT id, type, amount, currency, status, created_at FROM transactions WHERE user_id=$1 ORDER BY created_at DESC',
-      [user_id]
-    );
-    res.json({ success: true, transactions: txRes.rows });
-  } catch (err) {
-    res.status(400).json({ success: false, error: err.message });
-  }
-});
+    // 1️⃣ Fetch latest active terms
+    const { data: terms, error } = await supabase
+      .from("terms_conditions")
+      .select("id, version, content")
+      .eq("is_active", true)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
 
-// =======================
-// ADMIN AUDIT LOG
-// =======================
-app.get('/admin_audit', async (req, res) => {
-  try {
-    const resLogs = await pool.query('SELECT * FROM admin_audit ORDER BY created_at DESC LIMIT 100');
-    res.json({ success: true, logs: resLogs.rows });
-  } catch (err) {
-    res.status(400).json({ success: false, error: err.message });
-  }
-});
+    if (!terms || error) {
+      return res.json({ success: true, terms: null, message: "No active terms" });
+    }
 
-// =======================
-// PUBLIC TOKENS (SHOW USER PREMIUM INFO)
-// =======================
-app.get('/public_tokens/:user_id', async (req, res) => {
-  try {
-    const { user_id } = req.params;
-    const userRes = await pool.query('SELECT is_premium, premium_expiry FROM users WHERE id=$1', [user_id]);
-    const userPremium = userRes.rows[0] || { is_premium: false, premium_expiry: null };
+    // 2️⃣ Check if user already accepted terms
+    const { data: accepted } = await supabase
+      .from("user_terms_acceptance")
+      .select("id")
+      .eq("user_id", userId)
+      .eq("terms_id", terms.id)
+      .maybeSingle();
 
-    const tokensRes = await pool.query(
-      `
-      SELECT t.symbol, t.name, t.price, t.max_buy_limit,
-        COALESCE(SUM(CASE WHEN tr.side='buy' THEN tr.quantity ELSE -tr.quantity END),0) AS user_quantity
-      FROM tokens t
-      LEFT JOIN trades tr ON tr.symbol = t.symbol AND tr.user_id=$1 AND tr.status='active'
-      GROUP BY t.symbol, t.name, t.price, t.max_buy_limit
-      ORDER BY t.symbol
-      `, [user_id]
-    );
-
+    // 3️⃣ Respond WITHOUT sending the internal id
     res.json({
       success: true,
-      tokens: tokensRes.rows,
-      premium: { isPremium: userPremium.is_premium, expiry: userPremium.premium_expiry },
+      terms: {
+        version: terms.version,
+        content: terms.content
+      },
+      accepted: !!accepted,
+      terms_required: !accepted
     });
+
   } catch (err) {
-    res.status(400).json({ success: false, error: err.message });
+    console.error("Terms fetch error:", err.stack || err);
+    res.status(500).json({ success: false, error: "Server error" });
   }
 });
 
-// =======================
+// POST /terms/accept
+app.post("/terms/accept", requireAuth, async (req, res) => {
+  const userId = req.user?.id;
+  if (!userId) {
+    return res.status(401).json({ success: false, error: "Unauthorized" });
+  }
+
+  try {
+    // 1️⃣ Get latest active terms (only version, no id returned to user)
+    const { data: latestTerms } = await supabase
+      .from("terms_conditions")
+      .select("id, version") // id is only for DB usage, not sent in response
+      .eq("is_active", true)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    // 2️⃣ If no active terms, respond
+    if (!latestTerms) {
+      return res.json({
+        success: true,
+        message: "No terms to accept",
+        terms_required: false,
+        user: { email: "", name: "", is_premium: false }
+      });
+    }
+
+    // 3️⃣ Upsert acceptance safely (internal use only)
+    await supabaseAdmin
+      .from("user_terms_acceptance")
+      .upsert({ user_id: userId, terms_id: latestTerms.id }, { onConflict: "user_id,terms_id" });
+
+    // 4️⃣ Fetch user profile safely
+    const { data: profile } = await supabase
+      .from("users")
+      .select("name, email, phone_number")
+      .eq("id", userId)
+      .maybeSingle();
+
+    // 5️⃣ Respond without exposing terms id
+    res.json({
+      success: true,
+      message: "Terms accepted",
+      user: {
+        email: profile?.email || "",
+        name: profile?.name || "",
+      },
+      terms_required: false
+    });
+
+  } catch (err) {
+    console.error("Accept terms error:", err.stack || err);
+    res.status(500).json({ success: false, error: "Server error" });
+  }
+});
+
+// ======================================================
+// FORGOT PASSWORD
+// Email OR Phone Number
+// ======================================================
+
+app.post("/forgot-password", async (req, res) => {
+  try {
+    let { email, phone_number } = req.body;
+
+    // --------------------------------------------------
+    // NORMALIZE INPUT
+    // --------------------------------------------------
+
+    email = email?.trim().toLowerCase() || null;
+    phone_number = phone_number?.trim() || null;
+
+    // --------------------------------------------------
+    // AT LEAST ONE REQUIRED
+    // --------------------------------------------------
+
+    if (!email && !phone_number) {
+      return res.status(400).json({
+        success: false,
+        error: "Email or phone number is required",
+      });
+    }
+
+    let query = supabase
+      .from("users")
+      .select("id, email, phone_number");
+
+    // --------------------------------------------------
+    // BOTH EMAIL + PHONE PROVIDED
+    // BOTH MUST BELONG TO SAME USER
+    // --------------------------------------------------
+
+    if (email && phone_number) {
+      query = query
+        .eq("email", email)
+        .eq("phone_number", phone_number);
+    }
+
+    // --------------------------------------------------
+    // ONLY EMAIL
+    // --------------------------------------------------
+
+    else if (email) {
+      query = query.eq("email", email);
+    }
+
+    // --------------------------------------------------
+    // ONLY PHONE
+    // --------------------------------------------------
+
+    else if (phone_number) {
+      query = query.eq("phone_number", phone_number);
+    }
+
+    const {
+      data: user,
+      error: userError,
+    } = await query.maybeSingle();
+
+    if (userError) {
+      console.error("❌ Forgot password user lookup:", userError);
+
+      return res.status(500).json({
+        success: false,
+        error: "Unable to process request",
+      });
+    }
+
+    // --------------------------------------------------
+    // USER NOT FOUND
+    // --------------------------------------------------
+
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        error: "Account not found",
+      });
+    }
+
+    // --------------------------------------------------
+    // ACCOUNT MUST HAVE EMAIL
+    // --------------------------------------------------
+
+    if (!user.email) {
+      return res.status(400).json({
+        success: false,
+        error: "No email is registered with this account",
+      });
+    }
+
+    // --------------------------------------------------
+    // SEND SUPABASE PASSWORD RESET EMAIL
+    // --------------------------------------------------
+
+    const { error: resetError } =
+      await supabase.auth.resetPasswordForEmail(
+        user.email,
+        {
+          redirectTo:
+            `${process.env.FRONTEND_URL}/reset-password`,
+        }
+      );
+
+    if (resetError) {
+      console.error(
+        "❌ Supabase reset email error:",
+        resetError
+      );
+
+      return res.status(500).json({
+        success: false,
+        error: "Unable to send password reset email",
+      });
+    }
+
+    return res.json({
+      success: true,
+      message:
+        "Password reset email sent successfully",
+    });
+
+  } catch (err) {
+    console.error(
+      "❌ /forgot-password error:",
+      err
+    );
+
+    return res.status(500).json({
+      success: false,
+      error: "Something went wrong",
+    });
+  }
+});
+
+/* ======================= RESET PASSWORD ======================= */
+// ======================================================
+// RESET PASSWORD
+// ======================================================
+
+app.post("/reset-password", async (req, res) => {
+  try {
+    const { access_token, new_password } = req.body;
+
+    // --------------------------------------------------
+    // VALIDATION
+    // --------------------------------------------------
+
+    if (!access_token || !new_password) {
+      return res.status(400).json({
+        success: false,
+        error: "access_token and new_password are required",
+      });
+    }
+
+    // --------------------------------------------------
+    // PASSWORD VALIDATION
+    // --------------------------------------------------
+
+    if (new_password.length < 8) {
+      return res.status(400).json({
+        success: false,
+        error: "Password must be at least 8 characters",
+      });
+    }
+
+    // --------------------------------------------------
+    // CHECK TOKEN EXPIRATION
+    // --------------------------------------------------
+
+    let decodedToken;
+
+    try {
+      decodedToken = jwt.decode(access_token);
+    } catch (err) {
+      return res.status(401).json({
+        success: false,
+        error: "Invalid reset token",
+      });
+    }
+
+    if (!decodedToken) {
+      return res.status(401).json({
+        success: false,
+        error: "Invalid reset token",
+      });
+    }
+
+    // JWT exp is Unix timestamp in seconds
+    if (
+      decodedToken.exp &&
+      decodedToken.exp <= Math.floor(Date.now() / 1000)
+    ) {
+      return res.status(401).json({
+        success: false,
+        error: "Password reset link has expired",
+      });
+    }
+
+    // --------------------------------------------------
+    // CREATE SUPABASE CLIENT USING RESET TOKEN
+    // --------------------------------------------------
+
+    const client = createClient(
+      process.env.SUPABASE_URL,
+      process.env.SUPABASE_ANON_KEY,
+      {
+        global: {
+          headers: {
+            Authorization: `Bearer ${access_token}`,
+          },
+        },
+      }
+    );
+
+    // --------------------------------------------------
+    // VERIFY TOKEN / GET USER
+    // --------------------------------------------------
+
+    const {
+      data: {
+        user,
+      },
+      error: userError,
+    } = await client.auth.getUser();
+
+    if (userError || !user) {
+      console.error(
+        "❌ Reset token verification:",
+        userError
+      );
+
+      return res.status(401).json({
+        success: false,
+        error: "Invalid or expired reset link",
+      });
+    }
+
+    // --------------------------------------------------
+    // UPDATE PASSWORD
+    // --------------------------------------------------
+
+    const { error: updateError } =
+      await client.auth.updateUser({
+        password: new_password,
+      });
+
+    if (updateError) {
+      console.error(
+        "❌ Password update error:",
+        updateError
+      );
+
+      return res.status(400).json({
+        success: false,
+        error: updateError.message,
+      });
+    }
+
+    // --------------------------------------------------
+    // SUCCESS
+    // --------------------------------------------------
+
+    return res.json({
+      success: true,
+      message: "Password reset successful",
+    });
+
+  } catch (err) {
+    console.error(
+      "❌ /reset-password error:",
+      err
+    );
+
+    return res.status(500).json({
+      success: false,
+      error: "Something went wrong",
+    });
+  }
+});
+// ======================================================
+// UPDATE USER INFORMATION
+// ======================================================
+
+app.post(
+  "/user/update-info",
+  requireAuth,
+  async (req, res) => {
+
+    try {
+
+      const {
+        name,
+        email,
+        phone_number,
+        current_password,
+        new_password,
+      } = req.body;
+
+      const userId = req.user.id;
+      const currentEmail = req.user.email;
+
+
+      // -----------------------------------------------
+      // Current password required
+      // -----------------------------------------------
+
+      if (!current_password) {
+        return res.status(400).json({
+          success: false,
+          error:
+            "Current password is required for any update",
+        });
+      }
+
+
+      // -----------------------------------------------
+      // Verify current password
+      // -----------------------------------------------
+
+      const {
+        data: signInData,
+        error: signErr,
+      } =
+        await supabaseAnon.auth.signInWithPassword({
+          email: currentEmail,
+          password: current_password,
+        });
+
+
+      if (
+        signErr ||
+        !signInData?.user
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "Current password is incorrect",
+        });
+      }
+
+
+      // -----------------------------------------------
+      // Normalize values
+      // -----------------------------------------------
+
+      const normalizedEmail =
+        email
+          ? normalizeEmail(email)
+          : null;
+
+      const normalizedPhone =
+        phone_number
+          ? normalizePhone(phone_number)
+          : null;
+
+
+      // -----------------------------------------------
+      // Prevent empty update
+      // -----------------------------------------------
+
+      if (
+        !name &&
+        !normalizedEmail &&
+        !normalizedPhone &&
+        !new_password
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "No changes provided",
+        });
+      }
+
+
+      // -----------------------------------------------
+      // PHONE UNIQUENESS CHECK
+      // -----------------------------------------------
+
+      if (normalizedPhone) {
+
+        const {
+          data: existingPhone,
+          error: phoneError,
+        } =
+          await supabaseAdmin
+            .from("users")
+            .select("id")
+            .eq(
+              "phone_number",
+              normalizedPhone
+            )
+            .neq("id", userId)
+            .maybeSingle();
+
+
+        if (phoneError) {
+          throw phoneError;
+        }
+
+
+        if (existingPhone) {
+          return res.status(409).json({
+            success: false,
+            error:
+              "This phone number is already registered",
+          });
+        }
+      }
+
+
+      // -----------------------------------------------
+      // EMAIL UNIQUENESS CHECK
+      // -----------------------------------------------
+
+      if (normalizedEmail) {
+
+        const {
+          data: existingEmail,
+          error: emailError,
+        } =
+          await supabaseAdmin
+            .from("users")
+            .select("id")
+            .eq("email", normalizedEmail)
+            .neq("id", userId)
+            .maybeSingle();
+
+
+        if (emailError) {
+          throw emailError;
+        }
+
+
+        if (existingEmail) {
+          return res.status(409).json({
+            success: false,
+            error:
+              "This email is already registered",
+          });
+        }
+      }
+
+
+      // -----------------------------------------------
+      // AUTH UPDATE
+      // -----------------------------------------------
+
+      const authUpdates = {};
+
+      if (new_password) {
+        authUpdates.password =
+          new_password;
+      }
+
+      if (normalizedEmail) {
+        authUpdates.email =
+          normalizedEmail;
+      }
+
+      if (name) {
+        authUpdates.user_metadata = {
+          name: name.trim(),
+        };
+      }
+
+
+      // -----------------------------------------------
+      // UPDATE SUPABASE AUTH
+      // -----------------------------------------------
+
+      if (
+        Object.keys(authUpdates).length > 0
+      ) {
+
+        const {
+          error: authError,
+        } =
+          await supabaseAdmin.auth.admin
+            .updateUserById(
+              userId,
+              authUpdates
+            );
+
+        if (authError) {
+          throw authError;
+        }
+      }
+
+
+      // -----------------------------------------------
+      // DATABASE UPDATE
+      // -----------------------------------------------
+
+      const dbUpdates = {};
+
+      if (name) {
+        dbUpdates.name =
+          name.trim();
+      }
+
+      if (normalizedEmail) {
+        dbUpdates.email =
+          normalizedEmail;
+      }
+
+      if (normalizedPhone) {
+        dbUpdates.phone_number =
+          normalizedPhone;
+      }
+
+
+      if (
+        Object.keys(dbUpdates).length > 0
+      ) {
+
+        const {
+          error: dbError,
+        } =
+          await supabaseAdmin
+            .from("users")
+            .update(dbUpdates)
+            .eq("id", userId);
+
+        if (dbError) {
+
+          // PostgreSQL unique violation
+          if (dbError.code === "23505") {
+            return res.status(409).json({
+              success: false,
+              error:
+                "Email or phone number is already registered",
+            });
+          }
+
+          throw dbError;
+        }
+      }
+
+
+      // -----------------------------------------------
+      // AUDIT LOG
+      // -----------------------------------------------
+
+      /*
+       * Only execute this if your database has
+       * user_audit table.
+       *
+       * If you don't have the table yet, remove
+       * this section.
+       */
+
+      try {
+
+        await supabaseAdmin
+          .from("user_audit")
+          .insert({
+            user_id: userId,
+            action: "update_profile",
+            meta: {
+              name_updated: !!name,
+              email_updated: !!normalizedEmail,
+              phone_updated: !!normalizedPhone,
+              password_changed: !!new_password,
+            },
+          });
+
+      } catch (auditError) {
+
+        console.error(
+          "Audit log error:",
+          auditError.message
+        );
+      }
+
+
+      // -----------------------------------------------
+      // SUCCESS
+      // -----------------------------------------------
+
+      return res.json({
+        success: true,
+        message:
+          "User information updated successfully",
+        updated: {
+          name: !!name,
+          email: !!normalizedEmail,
+          phone_number: !!normalizedPhone,
+          password: !!new_password,
+        },
+      });
+
+    } catch (err) {
+
+      console.error(
+        "❌ /user/update-info error:",
+        err
+      );
+
+      return res.status(400).json({
+        success: false,
+        error: err.message,
+      });
+    }
+  }
+);
+
+
+// ======================================================
+// GET EXAMS
+// ======================================================
+
+app.get("/exams", async (req, res) => {
+
+  try {
+
+    const {
+      data,
+      error,
+    } = await supabase
+      .from("exams")
+      .select(`
+        id,
+        title,
+        exam_date,
+        exam_fees,
+        created_at
+      `)
+      .order(
+        "exam_date",
+        { ascending: true }
+      );
+
+
+    if (error) {
+      throw error;
+    }
+
+
+    return res.json({
+      success: true,
+      exams: data || [],
+    });
+
+  } catch (err) {
+
+    console.error(
+      "❌ GET /exams:",
+      err
+    );
+
+    return res.status(500).json({
+      success: false,
+      error: err.message,
+    });
+  }
+});
+
+
+// ======================================================
+// GET EXAM PAPERS
+// ======================================================
+
+app.get(
+  "/exams/:examId/papers",
+  async (req, res) => {
+
+    try {
+
+      const { examId } = req.params;
+
+      if (!isUUID(examId)) {
+        return res.status(400).json({
+          success: false,
+          error: "Invalid exam ID",
+        });
+      }
+
+
+      const {
+        data,
+        error,
+      } = await supabase
+        .from("exam_papers")
+        .select(`
+          id,
+          exam_id,
+          paper_date,
+          paper_name,
+          total_marks,
+          created_at
+        `)
+        .eq("exam_id", examId)
+        .order(
+          "paper_date",
+          { ascending: true }
+        );
+
+
+      if (error) {
+        throw error;
+      }
+
+
+      return res.json({
+        success: true,
+        papers: data || [],
+      });
+
+    } catch (err) {
+
+      console.error(
+        "❌ GET exam papers:",
+        err
+      );
+
+      return res.status(500).json({
+        success: false,
+        error: err.message,
+      });
+    }
+  }
+);
+
+
+// ======================================================
+// PRE-CHECKOUT EXAM
+// ======================================================
+
+app.post(
+  "/exam/pre-checkout",
+  requireAuth,
+  async (req, res) => {
+
+    try {
+
+      const userId = req.user.id;
+
+      const {
+        exam_id,
+      } = req.body;
+
+
+      if (!exam_id) {
+        return res.status(400).json({
+          success: false,
+          error: "exam_id is required",
+        });
+      }
+
+
+      if (!isUUID(exam_id)) {
+        return res.status(400).json({
+          success: false,
+          error: "Invalid exam_id",
+        });
+      }
+
+
+      // Make sure user exists
+      await ensureUserExists(userId);
+
+
+      // -----------------------------------------------
+      // RPC
+      // -----------------------------------------------
+
+      const {
+        data,
+        error,
+      } =
+        await supabase.rpc(
+          "pre_checkout_exam",
+          {
+            p_user_id: userId,
+            p_exam_id: exam_id,
+          }
+        );
+
+
+      if (error) {
+        console.error(
+          "pre_checkout_exam RPC error:",
+          error
+        );
+
+        return res.status(400).json({
+          success: false,
+          error: error.message,
+        });
+      }
+
+
+      const checkout =
+        Array.isArray(data)
+          ? data[0]
+          : data;
+
+
+      if (!checkout) {
+        return res.status(400).json({
+          success: false,
+          error:
+            "Unable to create checkout",
+        });
+      }
+
+
+      return res.json({
+        success: true,
+        checkout: {
+          checkout_id:
+            checkout.checkout_id,
+
+          registration_id:
+            checkout.registration_id,
+
+          exam_id:
+            checkout.exam_id,
+
+          amount:
+            checkout.amount,
+
+          currency:
+            checkout.currency,
+
+          expires_at:
+            checkout.expires_at,
+        },
+      });
+
+    } catch (err) {
+
+      console.error(
+        "❌ /exam/pre-checkout:",
+        err
+      );
+
+      return res.status(500).json({
+        success: false,
+        error: err.message,
+      });
+    }
+  }
+);
+
+
+// ======================================================
+// CREATE RAZORPAY ORDER
+// ======================================================
+
+app.post(
+  "/exam/create-order",
+  requireAuth,
+  async (req, res) => {
+
+    try {
+
+      if (!razorpay) {
+        return res.status(503).json({
+          success: false,
+          error:
+            "Razorpay is not configured",
+        });
+      }
+
+
+    
+      const userId = req.user.id;
+
+      const {
+        checkout_id,
+      } = req.body;
+
+
+      if (!checkout_id) {
+        return res.status(400).json({
+          success: false,
+          error:
+            "checkout_id is required",
+        });
+      }
+
+
+      if (!isUUID(checkout_id)) {
+        return res.status(400).json({
+          success: false,
+          error:
+            "Invalid checkout_id",
+        });
+      }
+
+
+      // -----------------------------------------------
+      // Get checkout
+      // -----------------------------------------------
+
+      const {
+        data: checkout,
+        error: checkoutError,
+      } =
+        await supabaseAdmin
+          .from("checkout_sessions")
+          .select(`
+            id,
+            user_id,
+            exam_id,
+            total_amount,
+            currency,
+            status,
+            expires_at
+          `)
+          .eq("id", checkout_id)
+          .eq("user_id", userId)
+          .maybeSingle();
+
+
+      if (checkoutError) {
+        throw checkoutError;
+      }
+
+
+      if (!checkout) {
+        return res.status(404).json({
+          success: false,
+          error:
+            "Checkout not found",
+        });
+      }
+
+
+      if (checkout.status !== "pending") {
+        return res.status(400).json({
+          success: false,
+          error:
+            "Checkout is no longer pending",
+        });
+      }
+
+
+      if (
+        new Date(checkout.expires_at)
+          <= new Date()
+      ) {
+
+        return res.status(400).json({
+          success: false,
+          error:
+            "Checkout has expired",
+        });
+      }
+
+
+      // -----------------------------------------------
+      // Razorpay amount is paise
+      // -----------------------------------------------
+
+      const amountPaise =
+        Math.round(
+          Number(checkout.total_amount) *
+          100
+        );
+
+
+      if (
+        !Number.isFinite(amountPaise) ||
+        amountPaise <= 0
+      ) {
+        return res.status(400).json({
+          success: false,
+          error:
+            "Invalid checkout amount",
+        });
+      }
+
+
+      // -----------------------------------------------
+      // Create Razorpay order
+      // -----------------------------------------------
+
+      const order =
+        await razorpay.orders.create({
+          amount: amountPaise,
+          currency:
+            checkout.currency || "INR",
+
+          receipt:
+            checkout.id,
+
+          notes: {
+            user_id: userId,
+            exam_id:
+              checkout.exam_id,
+            checkout_id:
+              checkout.id,
+          },
+        });
+
+
+      // -----------------------------------------------
+      // Save created payment record
+      // -----------------------------------------------
+
+      const {
+        error: paymentInsertError,
+      } =
+        await supabaseAdmin
+          .from("razorpay_payments")
+          .insert({
+            user_id: userId,
+
+            razorpay_order_id:
+              order.id,
+
+            exam_id:
+              checkout.exam_id,
+
+            amount:
+              checkout.total_amount,
+
+            currency:
+              checkout.currency || "INR",
+
+            status: "created",
+          });
+
+
+      if (paymentInsertError) {
+        console.error(
+          "Payment DB insert error:",
+          paymentInsertError
+        );
+
+        // Don't expose internal database details
+        return res.status(500).json({
+          success: false,
+          error:
+            "Unable to create payment record",
+        });
+      }
+
+
+      return res.json({
+        success: true,
+
+        order: {
+          id: order.id,
+          amount: order.amount,
+          currency: order.currency,
+        },
+
+        checkout: {
+          checkout_id:
+            checkout.id,
+
+          exam_id:
+            checkout.exam_id,
+
+          amount:
+            checkout.total_amount,
+
+          currency:
+            checkout.currency,
+        },
+
+        razorpay_key:
+          process.env.RAZORPAY_KEY_ID,
+      });
+
+    } catch (err) {
+
+      console.error(
+        "❌ /exam/create-order:",
+        err
+      );
+
+      return res.status(500).json({
+        success: false,
+        error:
+          "Unable to create Razorpay order",
+      });
+    }
+  }
+);
+
+
+// ======================================================
+// VERIFY + FINALIZE EXAM PAYMENT
+// ======================================================
+
+app.post(
+  "/exam/verify-payment",
+  requireAuth,
+  async (req, res) => {
+
+    try {
+
+      const userId = req.user.id;
+
+      const {
+        checkout_id,
+        razorpay_order_id,
+        razorpay_payment_id,
+        razorpay_signature,
+      } = req.body;
+
+
+      // -----------------------------------------------
+      // Required fields
+      // -----------------------------------------------
+
+      if (
+        !checkout_id ||
+        !razorpay_order_id ||
+        !razorpay_payment_id ||
+        !razorpay_signature
+      ) {
+        return res.status(400).json({
+          success: false,
+          error:
+            "Missing payment verification fields",
+        });
+      }
+
+
+      // -----------------------------------------------
+      // Get checkout
+      // -----------------------------------------------
+
+      const {
+        data: checkout,
+        error: checkoutError,
+      } =
+        await supabaseAdmin
+          .from("checkout_sessions")
+          .select(`
+            id,
+            user_id,
+            exam_id,
+            total_amount,
+            currency,
+            status,
+            expires_at
+          `)
+          .eq("id", checkout_id)
+          .eq("user_id", userId)
+          .maybeSingle();
+
+
+      if (checkoutError) {
+        throw checkoutError;
+      }
+
+
+      if (!checkout) {
+        return res.status(404).json({
+          success: false,
+          error:
+            "Checkout not found",
+        });
+      }
+
+
+      // -----------------------------------------------
+      // Verify Razorpay order belongs to checkout
+      // -----------------------------------------------
+
+      const {
+        data: paymentOrder,
+        error: paymentOrderError,
+      } =
+        await supabaseAdmin
+          .from("razorpay_payments")
+          .select(`
+            id,
+            razorpay_order_id,
+            amount,
+            currency,
+            status
+          `)
+          .eq(
+            "razorpay_order_id",
+            razorpay_order_id
+          )
+          .eq("user_id", userId)
+          .eq("exam_id", checkout.exam_id)
+          .maybeSingle();
+
+
+      if (paymentOrderError) {
+        throw paymentOrderError;
+      }
+
+
+      if (!paymentOrder) {
+        return res.status(400).json({
+          success: false,
+          error:
+            "Invalid Razorpay order",
+        });
+      }
+
+
+      // -----------------------------------------------
+      // Verify amount
+      // -----------------------------------------------
+
+      if (
+        Number(paymentOrder.amount) !==
+        Number(checkout.total_amount)
+      ) {
+        return res.status(400).json({
+          success: false,
+          error:
+            "Payment amount mismatch",
+        });
+      }
+
+
+      // -----------------------------------------------
+      // Verify Razorpay signature
+      // -----------------------------------------------
+
+      const generatedSignature =
+        crypto
+          .createHmac(
+            "sha256",
+            process.env.RAZORPAY_KEY_SECRET
+          )
+          .update(
+            `${razorpay_order_id}|${razorpay_payment_id}`
+          )
+          .digest("hex");
+
+
+      const signaturesMatch =
+        crypto.timingSafeEqual(
+          Buffer.from(
+            generatedSignature,
+            "utf8"
+          ),
+          Buffer.from(
+            razorpay_signature,
+            "utf8"
+          )
+        );
+
+
+      if (!signaturesMatch) {
+
+        await supabaseAdmin
+          .from("razorpay_payments")
+          .update({
+            status: "failed",
+          })
+          .eq(
+            "razorpay_order_id",
+            razorpay_order_id
+          )
+          .eq("user_id", userId);
+
+
+        return res.status(400).json({
+          success: false,
+          error:
+            "Invalid payment signature",
+        });
+      }
+
+
+      // -----------------------------------------------
+      // FINALIZE USING DATABASE RPC
+      // -----------------------------------------------
+
+      const {
+        data,
+        error,
+      } =
+        await supabase.rpc(
+          "finalize_exam_payment",
+          {
+            p_user_id: userId,
+
+            p_checkout_id:
+              checkout_id,
+
+            p_razorpay_order_id:
+              razorpay_order_id,
+
+            p_razorpay_payment_id:
+              razorpay_payment_id,
+          }
+        );
+
+
+      if (error) {
+
+        console.error(
+          "finalize_exam_payment error:",
+          error
+        );
+
+        return res.status(400).json({
+          success: false,
+          error: error.message,
+        });
+      }
+
+
+      const registration =
+        Array.isArray(data)
+          ? data[0]
+          : data;
+
+
+      return res.json({
+        success: true,
+
+        message:
+          "Exam payment successful",
+
+        registration: {
+          registration_id:
+            registration?.registration_id,
+
+          exam_id:
+            registration?.exam_id,
+
+          roll_number:
+            registration?.roll_number,
+
+          status:
+            registration?.status,
+        },
+      });
+
+    } catch (err) {
+
+      console.error(
+        "❌ /exam/verify-payment:",
+        err
+      );
+
+      return res.status(500).json({
+        success: false,
+        error:
+          "Payment verification failed",
+      });
+    }
+  }
+);
+
+
+// ======================================================
+// GET MY EXAM REGISTRATIONS
+// ======================================================
+
+app.get(
+  "/user/exam-registrations",
+  requireAuth,
+  async (req, res) => {
+
+    try {
+
+      const userId = req.user.id;
+
+
+      const {
+        data,
+        error,
+      } =
+        await supabase
+          .from("exam_registrations")
+          .select(`
+            id,
+            exam_id,
+            roll_number,
+            status,
+            paid_at,
+            registered_at,
+            created_at,
+            exams (
+              id,
+              title,
+              exam_date,
+              exam_fees
+            )
+          `)
+          .eq("user_id", userId)
+          .order(
+            "created_at",
+            { ascending: false }
+          );
+
+
+      if (error) {
+        throw error;
+      }
+
+
+      return res.json({
+        success: true,
+        registrations:
+          data || [],
+      });
+
+    } catch (err) {
+
+      console.error(
+        "❌ /user/exam-registrations:",
+        err
+      );
+
+      return res.status(500).json({
+        success: false,
+        error: err.message,
+      });
+    }
+  }
+);
+
+
+// ======================================================
+// GET EXAM RESULT BY ROLL NUMBER
+// ======================================================
+
+app.get(
+  "/exam/:examId/result/:rollNumber",
+  async (req, res) => {
+
+    try {
+
+      const {
+        examId,
+        rollNumber,
+      } = req.params;
+
+
+      if (!isUUID(examId)) {
+        return res.status(400).json({
+          success: false,
+          error: "Invalid exam ID",
+        });
+      }
+
+
+      const {
+        data,
+        error,
+      } =
+        await supabase
+          .from("exam_results")
+          .select(`
+            id,
+            exam_id,
+            roll_number,
+            marks_obtained,
+            total_marks,
+            passing_marks,
+            result,
+            created_at
+          `)
+          .eq("exam_id", examId)
+          .eq(
+            "roll_number",
+            rollNumber.trim()
+          )
+          .maybeSingle();
+
+
+      if (error) {
+        throw error;
+      }
+
+
+      if (!data) {
+        return res.status(404).json({
+          success: false,
+          error: "Result not found",
+        });
+      }
+
+
+      return res.json({
+        success: true,
+        result: data,
+      });
+
+    } catch (err) {
+
+      console.error(
+        "❌ GET result:",
+        err
+      );
+
+      return res.status(500).json({
+        success: false,
+        error: err.message,
+      });
+    }
+  }
+);
+
+
+// ======================================================
+// HEALTH CHECK
+// ======================================================
+
+app.get("/health", (req, res) => {
+
+  res.json({
+    success: true,
+    message: "Server is running",
+    razorpay:
+      razorpay !== null,
+  });
+
+});
+
+
+// ======================================================
+// GLOBAL ERROR HANDLER
+// ======================================================
+
+app.use(
+  (err, req, res, next) => {
+
+    console.error(
+      "❌ Unhandled server error:",
+      err
+    );
+
+    return res.status(500).json({
+      success: false,
+      error:
+        "Internal server error",
+    });
+  }
+);
+
+
+// ======================================================
 // START SERVER
-// =======================
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+// ======================================================
+
+const PORT =
+  process.env.PORT || 5000;
+
+app.listen(PORT, () => {
+
+  console.log(
+    `🚀 Server running on port ${PORT}`
+  );
+
+  console.log(
+    `🌐 Frontend: ${
+      process.env.FRONTEND_URL || "not configured"
+    }`
+  );
+
+});
+```
