@@ -2673,7 +2673,7 @@ app.post(
   "/admin/exams/:examId/sample-paper",
   requireAuth,
   requireAdminHierarchy(["admin", "subadmin"]),
-  ,
+  uploadPdf.single("pdf"),
   async (req, res) => {
     try {
       const { examId } = req.params;
