@@ -1840,8 +1840,1152 @@ app.post(
     }
   }
 );
+// ======================================================
+// CANDIDATE PROFILE
+// ======================================================
+
+// CREATE CANDIDATE PROFILE
+app.post("/api/candidate/profile", async (req, res) => {
+  try {
+    const authHeader = req.headers.authorization;
+
+    if (!authHeader || !authHeader.startsWith("Bearer ")) {
+      return res.status(401).json({
+        success: false,
+        message: "Authorization token required"
+      });
+    }
+
+    const token = authHeader.split(" ")[1];
+
+    // Get logged-in Supabase user
+    const {
+      data: { user },
+      error: userError
+    } = await supabase.auth.getUser(token);
+
+    if (userError || !user) {
+      return res.status(401).json({
+        success: false,
+        message: "Unauthorized"
+      });
+    }
+
+    const {
+      full_name,
+      date_of_birth,
+      gender,
+
+      phone_number,
+      alternative_phone_number,
+
+      email,
+      alternative_email,
+
+      address,
+      city,
+      state,
+      pincode,
+
+      aadhaar_verified,
+      aadhaar_last_four,
+
+      education_verified,
+      highest_qualification,
+      qualification_name,
+      specialization,
+      university_or_board,
+      passing_year,
+      percentage,
+
+      has_experience,
+      experience_type,
+      total_experience_months,
+
+      company_name,
+      job_title,
+      experience_start_date,
+      experience_end_date,
+      experience_description,
+
+      self_experience_title,
+      self_experience_description,
+      self_experience_start_date,
+      self_experience_end_date,
+      self_experience_proof_available,
+
+      preferred_job_role,
+
+      information_declaration_accepted,
+      declaration_accepted_at
+    } = req.body;
 
 
+    // --------------------------------------------------
+    // REQUIRED FIELDS
+    // --------------------------------------------------
+
+    if (!full_name) {
+      return res.status(400).json({
+        success: false,
+        message: "Full name is required"
+      });
+    }
+
+    if (!phone_number) {
+      return res.status(400).json({
+        success: false,
+        message: "Phone number is required"
+      });
+    }
+
+    if (!email) {
+      return res.status(400).json({
+        success: false,
+        message: "Email is required"
+      });
+    }
+
+    if (!aadhaar_last_four) {
+      return res.status(400).json({
+        success: false,
+        message: "Aadhaar last four digits are required"
+      });
+    }
+
+    if (!highest_qualification) {
+      return res.status(400).json({
+        success: false,
+        message: "Highest qualification is required"
+      });
+    }
+
+
+    // --------------------------------------------------
+    // CHECK EXISTING PROFILE
+    // --------------------------------------------------
+
+    const { data: existingProfile, error: existingError } =
+      await supabase
+        .from("candidate_profiles")
+        .select("id")
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+    if (existingError) {
+      console.error("Existing profile check error:", existingError);
+
+      return res.status(500).json({
+        success: false,
+        message: "Failed to check candidate profile"
+      });
+    }
+
+    if (existingProfile) {
+      return res.status(409).json({
+        success: false,
+        message: "Candidate profile already exists"
+      });
+    }
+
+
+    // --------------------------------------------------
+    // CREATE PROFILE
+    // --------------------------------------------------
+
+    const { data, error } = await supabase
+      .from("candidate_profiles")
+      .insert({
+        user_id: user.id,
+
+        full_name,
+        date_of_birth,
+        gender,
+
+        phone_number,
+        alternative_phone_number,
+
+        email,
+        alternative_email,
+
+        address,
+        city,
+        state,
+        pincode,
+
+        aadhaar_verified: aadhaar_verified ?? false,
+        aadhaar_last_four,
+
+        education_verified: education_verified ?? false,
+        highest_qualification,
+        qualification_name,
+        specialization,
+        university_or_board,
+        passing_year,
+        percentage,
+
+        has_experience: has_experience ?? false,
+        experience_type,
+        total_experience_months: total_experience_months ?? 0,
+
+        company_name,
+        job_title,
+        experience_start_date,
+        experience_end_date,
+        experience_description,
+
+        self_experience_title,
+        self_experience_description,
+        self_experience_start_date,
+        self_experience_end_date,
+        self_experience_proof_available:
+          self_experience_proof_available ?? false,
+
+        preferred_job_role,
+
+        information_declaration_accepted:
+          information_declaration_accepted ?? false,
+
+        declaration_accepted_at
+      })
+      .select()
+      .single();
+
+    if (error) {
+      console.error("Create candidate profile error:", error);
+
+      return res.status(500).json({
+        success: false,
+        message: error.message
+      });
+    }
+
+
+    // --------------------------------------------------
+    // SUCCESS
+    // --------------------------------------------------
+
+    return res.status(201).json({
+      success: true,
+      message: "Candidate profile created successfully",
+      profile: data
+    });
+
+  } catch (error) {
+    console.error("Candidate profile POST error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error"
+    });
+  }
+});
+
+
+// ======================================================
+// GET OWN CANDIDATE PROFILE
+// ======================================================
+
+app.get("/api/candidate/profile", async (req, res) => {
+  try {
+    const authHeader = req.headers.authorization;
+
+    if (!authHeader || !authHeader.startsWith("Bearer ")) {
+      return res.status(401).json({
+        success: false,
+        message: "Authorization token required"
+      });
+    }
+
+    const token = authHeader.split(" ")[1];
+
+    const {
+      data: { user },
+      error: userError
+    } = await supabase.auth.getUser(token);
+
+    if (userError || !user) {
+      return res.status(401).json({
+        success: false,
+        message: "Unauthorized"
+      });
+    }
+
+
+    const { data, error } = await supabase
+      .from("candidate_profiles")
+      .select("*")
+      .eq("user_id", user.id)
+      .maybeSingle();
+
+
+    if (error) {
+      console.error("Get candidate profile error:", error);
+
+      return res.status(500).json({
+        success: false,
+        message: error.message
+      });
+    }
+
+
+    if (!data) {
+      return res.status(404).json({
+        success: false,
+        message: "Candidate profile not found"
+      });
+    }
+
+
+    return res.status(200).json({
+      success: true,
+      profile: data
+    });
+
+  } catch (error) {
+    console.error("Candidate profile GET error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error"
+    });
+  }
+});
+
+
+// ======================================================
+// UPDATE OWN CANDIDATE PROFILE
+// ======================================================
+
+app.put("/api/candidate/profile", async (req, res) => {
+  try {
+    const authHeader = req.headers.authorization;
+
+    if (!authHeader || !authHeader.startsWith("Bearer ")) {
+      return res.status(401).json({
+        success: false,
+        message: "Authorization token required"
+      });
+    }
+
+    const token = authHeader.split(" ")[1];
+
+    const {
+      data: { user },
+      error: userError
+    } = await supabase.auth.getUser(token);
+
+    if (userError || !user) {
+      return res.status(401).json({
+        success: false,
+        message: "Unauthorized"
+      });
+    }
+
+
+    // --------------------------------------------------
+    // ONLY ALLOW TABLE COLUMNS
+    // --------------------------------------------------
+
+    const allowedFields = [
+      "full_name",
+      "date_of_birth",
+      "gender",
+
+      "phone_number",
+      "alternative_phone_number",
+
+      "email",
+      "alternative_email",
+
+      "address",
+      "city",
+      "state",
+      "pincode",
+
+      "aadhaar_verified",
+      "aadhaar_last_four",
+
+      "education_verified",
+      "highest_qualification",
+      "qualification_name",
+      "specialization",
+      "university_or_board",
+      "passing_year",
+      "percentage",
+
+      "has_experience",
+      "experience_type",
+      "total_experience_months",
+
+      "company_name",
+      "job_title",
+      "experience_start_date",
+      "experience_end_date",
+      "experience_description",
+
+      "self_experience_title",
+      "self_experience_description",
+      "self_experience_start_date",
+      "self_experience_end_date",
+      "self_experience_proof_available",
+
+      "preferred_job_role",
+
+      "information_declaration_accepted",
+      "declaration_accepted_at",
+
+      "status"
+    ];
+
+
+    const updateData = {};
+
+    for (const field of allowedFields) {
+      if (req.body[field] !== undefined) {
+        updateData[field] = req.body[field];
+      }
+    }
+
+
+    // Always update timestamp
+    updateData.updated_at = new Date().toISOString();
+
+
+    if (Object.keys(updateData).length === 1) {
+      return res.status(400).json({
+        success: false,
+        message: "No fields provided for update"
+      });
+    }
+
+
+    // --------------------------------------------------
+    // UPDATE
+    // --------------------------------------------------
+
+    const { data, error } = await supabase
+      .from("candidate_profiles")
+      .update(updateData)
+      .eq("user_id", user.id)
+      .select()
+      .single();
+
+
+    if (error) {
+      console.error("Update candidate profile error:", error);
+
+      return res.status(500).json({
+        success: false,
+        message: error.message
+      });
+    }
+
+
+    return res.status(200).json({
+      success: true,
+      message: "Candidate profile updated successfully",
+      profile: data
+    });
+
+  } catch (error) {
+    console.error("Candidate profile PUT error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error"
+    });
+  }
+});
+// ======================================================
+// RECRUITER PROFILE
+// ======================================================
+
+// CREATE RECRUITER PROFILE
+app.post("/api/recruiter/profile", async (req, res) => {
+  try {
+    const userId = req.user.id;
+
+    const {
+      company_name,
+      company_type,
+      industry_type,
+      company_website,
+      company_email,
+      company_phone,
+      company_address,
+      city,
+      state,
+      pincode,
+
+      contact_person_name,
+      contact_person_designation,
+      contact_person_email,
+      contact_person_phone
+    } = req.body;
+
+    if (
+      !company_name ||
+      !company_email ||
+      !company_phone ||
+      !contact_person_name
+    ) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "company_name, company_email, company_phone and contact_person_name are required"
+      });
+    }
+
+    const { data, error } = await supabase
+      .from("recruiter_profiles")
+      .insert({
+        user_id: userId,
+
+        company_name,
+        company_type,
+        industry_type,
+        company_website,
+        company_email,
+        company_phone,
+        company_address,
+        city,
+        state,
+        pincode,
+
+        contact_person_name,
+        contact_person_designation,
+        contact_person_email,
+        contact_person_phone
+      })
+      .select()
+      .single();
+
+    if (error) {
+      console.error("Create recruiter profile error:", error);
+
+      if (error.code === "23505") {
+        return res.status(409).json({
+          success: false,
+          message: "Recruiter profile already exists"
+        });
+      }
+
+      return res.status(400).json({
+        success: false,
+        message: error.message
+      });
+    }
+
+    return res.status(201).json({
+      success: true,
+      message: "Recruiter profile created successfully",
+      profile: data
+    });
+
+  } catch (error) {
+    console.error("Recruiter profile error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error"
+    });
+  }
+});
+
+
+// ======================================================
+// GET OWN RECRUITER PROFILE
+// ======================================================
+
+app.get("/api/recruiter/profile", async (req, res) => {
+  try {
+    const userId = req.user.id;
+
+    const { data, error } = await supabase
+      .from("recruiter_profiles")
+      .select("*")
+      .eq("user_id", userId)
+      .maybeSingle();
+
+    if (error) {
+      console.error("Get recruiter profile error:", error);
+
+      return res.status(400).json({
+        success: false,
+        message: error.message
+      });
+    }
+
+    if (!data) {
+      return res.status(404).json({
+        success: false,
+        message: "Recruiter profile not found"
+      });
+    }
+
+    return res.json({
+      success: true,
+      profile: data
+    });
+
+  } catch (error) {
+    console.error("Get recruiter profile error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error"
+    });
+  }
+});
+
+
+// ======================================================
+// UPDATE OWN RECRUITER PROFILE
+// ======================================================
+
+app.patch("/api/recruiter/profile", async (req, res) => {
+  try {
+    const userId = req.user.id;
+
+    const allowedFields = [
+      "company_name",
+      "company_type",
+      "industry_type",
+      "company_website",
+      "company_email",
+      "company_phone",
+      "company_address",
+      "city",
+      "state",
+      "pincode",
+      "contact_person_name",
+      "contact_person_designation",
+      "contact_person_email",
+      "contact_person_phone"
+    ];
+
+    const updateData = {};
+
+    for (const field of allowedFields) {
+      if (req.body[field] !== undefined) {
+        updateData[field] = req.body[field];
+      }
+    }
+
+    if (Object.keys(updateData).length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "No valid fields provided for update"
+      });
+    }
+
+    updateData.updated_at = new Date().toISOString();
+
+    const { data, error } = await supabase
+      .from("recruiter_profiles")
+      .update(updateData)
+      .eq("user_id", userId)
+      .select()
+      .single();
+
+    if (error) {
+      console.error("Update recruiter profile error:", error);
+
+      return res.status(400).json({
+        success: false,
+        message: error.message
+      });
+    }
+
+    return res.json({
+      success: true,
+      message: "Recruiter profile updated successfully",
+      profile: data
+    });
+
+  } catch (error) {
+    console.error("Update recruiter profile error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error"
+    });
+  }
+});
+// ======================================================
+// CREATE RECRUITMENT DRIVE
+// ======================================================
+
+app.post("/api/recruiter/drives", async (req, res) => {
+  try {
+    const userId = req.user.id;
+
+    const {
+      title,
+      recruitment_type,
+      job_role,
+      job_description,
+      required_qualification,
+      required_specialization,
+      required_experience,
+      openings,
+      salary_min,
+      salary_max,
+      salary_type,
+      work_mode,
+      job_location,
+      status
+    } = req.body;
+
+    if (!title || !recruitment_type || !job_role) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "title, recruitment_type and job_role are required"
+      });
+    }
+
+    // Find recruiter's profile
+    const { data: recruiter, error: recruiterError } =
+      await supabase
+        .from("recruiter_profiles")
+        .select("id")
+        .eq("user_id", userId)
+        .maybeSingle();
+
+    if (recruiterError) {
+      console.error(recruiterError);
+
+      return res.status(400).json({
+        success: false,
+        message: recruiterError.message
+      });
+    }
+
+    if (!recruiter) {
+      return res.status(404).json({
+        success: false,
+        message: "Recruiter profile not found"
+      });
+    }
+
+    const { data, error } = await supabase
+      .from("recruitment_drives")
+      .insert({
+        recruiter_id: recruiter.id,
+
+        title,
+        recruitment_type,
+        job_role,
+        job_description,
+
+        required_qualification,
+        required_specialization,
+        required_experience,
+
+        openings: openings ?? 1,
+
+        salary_min,
+        salary_max,
+        salary_type,
+
+        work_mode,
+        job_location,
+
+        status: status ?? "draft"
+      })
+      .select()
+      .single();
+
+    if (error) {
+      console.error("Create recruitment drive error:", error);
+
+      return res.status(400).json({
+        success: false,
+        message: error.message
+      });
+    }
+
+    return res.status(201).json({
+      success: true,
+      message: "Recruitment drive created successfully",
+      drive: data
+    });
+
+  } catch (error) {
+    console.error("Create recruitment drive error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error"
+    });
+  }
+});
+
+
+// ======================================================
+// GET OWN RECRUITMENT DRIVES
+// ======================================================
+
+app.get("/api/recruiter/drives", async (req, res) => {
+  try {
+    const userId = req.user.id;
+
+    const { data: recruiter, error: recruiterError } =
+      await supabase
+        .from("recruiter_profiles")
+        .select("id")
+        .eq("user_id", userId)
+        .maybeSingle();
+
+    if (recruiterError) {
+      return res.status(400).json({
+        success: false,
+        message: recruiterError.message
+      });
+    }
+
+    if (!recruiter) {
+      return res.status(404).json({
+        success: false,
+        message: "Recruiter profile not found"
+      });
+    }
+
+    const { data, error } = await supabase
+      .from("recruitment_drives")
+      .select("*")
+      .eq("recruiter_id", recruiter.id)
+      .order("created_at", {
+        ascending: false
+      });
+
+    if (error) {
+      console.error("Get recruitment drives error:", error);
+
+      return res.status(400).json({
+        success: false,
+        message: error.message
+      });
+    }
+
+    return res.json({
+      success: true,
+      drives: data
+    });
+
+  } catch (error) {
+    console.error("Get recruitment drives error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error"
+    });
+  }
+});
+
+
+// ======================================================
+// GET SINGLE RECRUITMENT DRIVE
+// ======================================================
+
+app.get("/api/recruiter/drives/:id", async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const driveId = req.params.id;
+
+    const { data: recruiter, error: recruiterError } =
+      await supabase
+        .from("recruiter_profiles")
+        .select("id")
+        .eq("user_id", userId)
+        .maybeSingle();
+
+    if (recruiterError) {
+      return res.status(400).json({
+        success: false,
+        message: recruiterError.message
+      });
+    }
+
+    if (!recruiter) {
+      return res.status(404).json({
+        success: false,
+        message: "Recruiter profile not found"
+      });
+    }
+
+    const { data, error } = await supabase
+      .from("recruitment_drives")
+      .select("*")
+      .eq("id", driveId)
+      .eq("recruiter_id", recruiter.id)
+      .maybeSingle();
+
+    if (error) {
+      return res.status(400).json({
+        success: false,
+        message: error.message
+      });
+    }
+
+    if (!data) {
+      return res.status(404).json({
+        success: false,
+        message: "Recruitment drive not found"
+      });
+    }
+
+    return res.json({
+      success: true,
+      drive: data
+    });
+
+  } catch (error) {
+    console.error("Get single drive error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error"
+    });
+  }
+});
+
+
+// ======================================================
+// UPDATE RECRUITMENT DRIVE
+// ======================================================
+
+app.patch("/api/recruiter/drives/:id", async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const driveId = req.params.id;
+
+    const allowedFields = [
+      "title",
+      "recruitment_type",
+      "job_role",
+      "job_description",
+      "required_qualification",
+      "required_specialization",
+      "required_experience",
+      "openings",
+      "salary_min",
+      "salary_max",
+      "salary_type",
+      "work_mode",
+      "job_location",
+      "status"
+    ];
+
+    const updateData = {};
+
+    for (const field of allowedFields) {
+      if (req.body[field] !== undefined) {
+        updateData[field] = req.body[field];
+      }
+    }
+
+    if (Object.keys(updateData).length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "No valid fields provided for update"
+      });
+    }
+
+    updateData.updated_at = new Date().toISOString();
+
+    // Get recruiter
+    const { data: recruiter, error: recruiterError } =
+      await supabase
+        .from("recruiter_profiles")
+        .select("id")
+        .eq("user_id", userId)
+        .maybeSingle();
+
+    if (recruiterError) {
+      return res.status(400).json({
+        success: false,
+        message: recruiterError.message
+      });
+    }
+
+    if (!recruiter) {
+      return res.status(404).json({
+        success: false,
+        message: "Recruiter profile not found"
+      });
+    }
+
+    // Check 4-month restriction
+    const { data: drive, error: driveError } =
+      await supabase
+        .from("recruitment_drives")
+        .select("id, created_at")
+        .eq("id", driveId)
+        .eq("recruiter_id", recruiter.id)
+        .maybeSingle();
+
+    if (driveError) {
+      return res.status(400).json({
+        success: false,
+        message: driveError.message
+      });
+    }
+
+    if (!drive) {
+      return res.status(404).json({
+        success: false,
+        message: "Recruitment drive not found"
+      });
+    }
+
+    const createdAt = new Date(drive.created_at);
+    const fourMonthsAgo = new Date();
+
+    fourMonthsAgo.setMonth(
+      fourMonthsAgo.getMonth() - 4
+    );
+
+    if (createdAt > fourMonthsAgo) {
+      return res.status(403).json({
+        success: false,
+        message:
+          "You can update this recruitment drive only after 4 months from its creation"
+      });
+    }
+
+    const { data, error } = await supabase
+      .from("recruitment_drives")
+      .update(updateData)
+      .eq("id", driveId)
+      .eq("recruiter_id", recruiter.id)
+      .select()
+      .single();
+
+    if (error) {
+      console.error("Update drive error:", error);
+
+      return res.status(400).json({
+        success: false,
+        message: error.message
+      });
+    }
+
+    return res.json({
+      success: true,
+      message: "Recruitment drive updated successfully",
+      drive: data
+    });
+
+  } catch (error) {
+    console.error("Update drive error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error"
+    });
+  }
+});
+
+
+// ======================================================
+// DELETE RECRUITMENT DRIVE
+// ======================================================
+
+app.delete("/api/recruiter/drives/:id", async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const driveId = req.params.id;
+
+    const { data: recruiter, error: recruiterError } =
+      await supabase
+        .from("recruiter_profiles")
+        .select("id")
+        .eq("user_id", userId)
+        .maybeSingle();
+
+    if (recruiterError) {
+      return res.status(400).json({
+        success: false,
+        message: recruiterError.message
+      });
+    }
+
+    if (!recruiter) {
+      return res.status(404).json({
+        success: false,
+        message: "Recruiter profile not found"
+      });
+    }
+
+    const { data: drive, error: driveError } =
+      await supabase
+        .from("recruitment_drives")
+        .select("id, created_at")
+        .eq("id", driveId)
+        .eq("recruiter_id", recruiter.id)
+        .maybeSingle();
+
+    if (driveError) {
+      return res.status(400).json({
+        success: false,
+        message: driveError.message
+      });
+    }
+
+    if (!drive) {
+      return res.status(404).json({
+        success: false,
+        message: "Recruitment drive not found"
+      });
+    }
+
+    const createdAt = new Date(drive.created_at);
+    const fourMonthsAgo = new Date();
+
+    fourMonthsAgo.setMonth(
+      fourMonthsAgo.getMonth() - 4
+    );
+
+    if (createdAt > fourMonthsAgo) {
+      return res.status(403).json({
+        success: false,
+        message:
+          "You can delete this recruitment drive only after 4 months from its creation"
+      });
+    }
+
+    const { error } = await supabase
+      .from("recruitment_drives")
+      .delete()
+      .eq("id", driveId)
+      .eq("recruiter_id", recruiter.id);
+
+    if (error) {
+      console.error("Delete drive error:", error);
+
+      return res.status(400).json({
+        success: false,
+        message: error.message
+      });
+    }
+
+    return res.json({
+      success: true,
+      message: "Recruitment drive deleted successfully"
+    });
+
+  } catch (error) {
+    console.error("Delete drive error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error"
+    });
+  }
+});
 // ======================================================
 // GET EXAMS
 // ======================================================
