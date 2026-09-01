@@ -21,7 +21,7 @@ import pg from "pg";
 import PDFDocument from "pdfkit";
 import cron from "node-cron";
 const { Pool } = pg;
-const jwt = require("jsonwebtoken");
+import jwt from "jsonwebtoken";
 const pool = new Pool({
   connectionString: process.env.SUPABASE_DB_URL,
   ssl: {
@@ -2122,4 +2122,4 @@ app.listen(PORT, () => {
   );
 
 });
-```
+
