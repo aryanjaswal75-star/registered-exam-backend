@@ -418,41 +418,19 @@ app.post("/users", async (req, res) => {
 
 app.post("/login", async (req, res) => {
   try {
-    let {
-      email,
-      phone_number,
-      password,
-    } = req.body || {};
+    let { email, phone_number, password } = req.body;
 
-    // ==================================================
+    // --------------------------------------------------
     // NORMALIZE INPUT
-    // ==================================================
+    // --------------------------------------------------
 
-    email =
-      typeof email === "string"
-        ? email.trim().toLowerCase()
-        : null;
+    email = email?.trim().toLowerCase() || null;
+    phone_number = phone_number?.trim() || null;
+    password = password?.trim() || null;
 
-    phone_number =
-      typeof phone_number === "string"
-        ? phone_number.trim()
-        : null;
-
-    password =
-      typeof password === "string"
-        ? password
-        : null;
-
-    console.log("======================================");
-    console.log("🔐 LOGIN REQUEST");
-    console.log("Email:", email);
-    console.log("Phone:", phone_number);
-    console.log("Password provided:", !!password);
-    console.log("======================================");
-
-    // ==================================================
+    // --------------------------------------------------
     // PASSWORD REQUIRED
-    // ==================================================
+    // --------------------------------------------------
 
     if (!password) {
       return res.status(400).json({
@@ -461,9 +439,9 @@ app.post("/login", async (req, res) => {
       });
     }
 
-    // ==================================================
+    // --------------------------------------------------
     // EMAIL OR PHONE REQUIRED
-    // ==================================================
+    // --------------------------------------------------
 
     if (!email && !phone_number) {
       return res.status(400).json({
@@ -472,290 +450,163 @@ app.post("/login", async (req, res) => {
       });
     }
 
-    // ==================================================
-    // FIND USER
-    // ==================================================
-
-    let user = null;
-
     // --------------------------------------------------
-    // BOTH EMAIL + PHONE
+    // BOTH EMAIL + PHONE PROVIDED
+    // BOTH MUST BELONG TO SAME USER
     // --------------------------------------------------
 
     if (email && phone_number) {
       const {
-        data,
-        error,
+        data: user,
+        error: userError,
       } = await supabaseAdmin
         .from("users")
-        .select(`
-          id,
-          email,
-          phone_number,
-          name,
-          profile_image_url
-        `)
+        .select("id, email, phone_number")
         .eq("email", email)
         .eq("phone_number", phone_number)
         .maybeSingle();
 
-      if (error) {
-        console.error(
-          "❌ User lookup error:",
-          error
-        );
-
+      if (userError) {
         return res.status(500).json({
           success: false,
           error: "Unable to process login",
         });
       }
 
-      user = data;
-    }
-
-    // --------------------------------------------------
-    // ONLY EMAIL
-    // --------------------------------------------------
-
-    else if (email) {
-      const {
-        data,
-        error,
-      } = await supabaseAdmin
-        .from("users")
-        .select(`
-          id,
-          email,
-          phone_number,
-          name,
-          profile_image_url
-        `)
-        .eq("email", email)
-        .maybeSingle();
-
-      if (error) {
-        console.error(
-          "❌ Email lookup error:",
-          error
-        );
-
-        return res.status(500).json({
+      if (!user) {
+        return res.status(401).json({
           success: false,
-          error: "Unable to process login",
+          error: "Invalid email/phone or password",
         });
       }
-
-      user = data;
     }
 
     // --------------------------------------------------
-    // ONLY PHONE
+    // PHONE LOGIN
+    // Find email associated with phone number
     // --------------------------------------------------
 
-    else if (phone_number) {
+    if (!email && phone_number) {
       const {
-        data,
-        error,
+        data: user,
+        error: userError,
       } = await supabaseAdmin
         .from("users")
-        .select(`
-          id,
-          email,
-          phone_number,
-          name,
-          profile_image_url
-        `)
+        .select("id, email, phone_number")
         .eq("phone_number", phone_number)
         .maybeSingle();
 
-      if (error) {
-        console.error(
-          "❌ Phone lookup error:",
-          error
-        );
-
+      if (userError) {
         return res.status(500).json({
           success: false,
           error: "Unable to process login",
         });
       }
 
-      user = data;
+      if (!user || !user.email) {
+        return res.status(401).json({
+          success: false,
+          error: "Invalid phone number or password",
+        });
+      }
+
+      email = user.email;
     }
 
-    // ==================================================
-    // USER NOT FOUND
-    // ==================================================
-
-    if (!user) {
-      console.log("❌ User not found");
-
-      return res.status(401).json({
-        success: false,
-        error: "Invalid email/phone or password",
-      });
-    }
-
-    console.log("✅ User found:", user.id);
-    console.log("Auth email:", user.email);
-
-    // ==================================================
-    // USER MUST HAVE EMAIL FOR SUPABASE AUTH
-    // ==================================================
-
-    if (!user.email) {
-      return res.status(401).json({
-        success: false,
-        error:
-          "This account does not have an email address",
-      });
-    }
-
-    // ==================================================
-    // SUPABASE AUTH LOGIN
-    // ==================================================
+    // --------------------------------------------------
+    // EMAIL LOGIN
+    // --------------------------------------------------
 
     const {
-      data: authData,
-      error: authError,
-    } = await supabaseAnon.auth.signInWithPassword({
-      email: user.email,
-      password: password,
+      data,
+      error,
+    } = await supabase.auth.signInWithPassword({
+      email,
+      password,
     });
 
-    // ==================================================
-    // AUTH FAILED
-    // ==================================================
-
-    if (authError) {
-      console.error(
-        "❌ SUPABASE AUTH LOGIN FAILED"
-      );
-
-      console.error(
-        "Message:",
-        authError.message
-      );
-
-      console.error(
-        "Status:",
-        authError.status
-      );
-
+    if (error) {
       return res.status(401).json({
         success: false,
         error: "Invalid email/phone or password",
       });
     }
 
-    // ==================================================
-    // AUTH DATA CHECK
-    // ==================================================
-
-    if (
-      !authData ||
-      !authData.user ||
-      !authData.session
-    ) {
-      console.error(
-        "❌ Supabase returned no user/session"
-      );
-
+    if (!data.user || !data.session) {
       return res.status(401).json({
         success: false,
         error: "Login failed",
       });
     }
 
-    console.log(
-      "✅ Supabase authentication successful"
-    );
-
-    console.log(
-      "Auth User ID:",
-      authData.user.id
-    );
-
-    // ==================================================
-    // VERIFY USER ID MATCH
-    // ==================================================
-
-    if (authData.user.id !== user.id) {
-      console.error(
-        "❌ AUTH USER ID DOES NOT MATCH USERS TABLE"
-      );
-
-      console.error(
-        "Auth ID:",
-        authData.user.id
-      );
-
-      console.error(
-        "Database ID:",
-        user.id
-      );
-
-      return res.status(401).json({
-        success: false,
-        error:
-          "Account configuration error",
-      });
-    }
-
-    // ==================================================
+    // --------------------------------------------------
     // EMAIL VERIFICATION
-    // ==================================================
+    // --------------------------------------------------
 
-    if (!authData.user.email_confirmed_at) {
-      console.log(
-        "❌ Email not verified"
-      );
-
+    if (!data.user.email_confirmed_at) {
       return res.status(401).json({
         success: false,
         error: "Verify email first",
       });
     }
 
-    // ==================================================
-    // FETCH ACTIVE TERMS
-    // ==================================================
+    // --------------------------------------------------
+    // FETCH USER PROFILE
+    // --------------------------------------------------
 
-    let termsRequired = false;
-    let termsVersion = null;
-    let termsContent = null;
+    const {
+      data: profile,
+      error: profileError,
+    } = await supabaseAdmin
+      .from("users")
+      .select(`
+        id,
+        name,
+        phone_number,
+        profile_image_url
+      `)
+      .eq("id", data.user.id)
+      .maybeSingle();
+
+    // Don't expose database error to client
+    if (profileError) {
+      return res.status(500).json({
+        success: false,
+        error: "Unable to load user profile",
+      });
+    }
+
+    // --------------------------------------------------
+    // FETCH ACTIVE TERMS
+    // --------------------------------------------------
 
     const {
       data: activeTerms,
       error: termsError,
     } = await supabaseAdmin
       .from("terms_conditions")
-      .select(`
-        id,
-        version,
-        content
-      `)
+      .select("id, version, content")
       .eq("is_active", true)
-      .order(
-        "created_at",
-        {
-          ascending: false,
-        }
-      )
+      .order("created_at", {
+        ascending: false,
+      })
       .limit(1)
       .maybeSingle();
 
     if (termsError) {
-      console.error(
-        "❌ Terms lookup error:",
-        termsError
-      );
+      return res.status(500).json({
+        success: false,
+        error: "Unable to load terms",
+      });
     }
 
-    // ==================================================
+    // --------------------------------------------------
     // CHECK TERMS ACCEPTANCE
-    // ==================================================
+    // --------------------------------------------------
+
+    let termsRequired = false;
+    let termsVersion = null;
+    let termsContent = null;
 
     if (activeTerms) {
       const {
@@ -764,21 +615,15 @@ app.post("/login", async (req, res) => {
       } = await supabaseAdmin
         .from("user_terms_acceptance")
         .select("id")
-        .eq(
-          "user_id",
-          authData.user.id
-        )
-        .eq(
-          "terms_id",
-          activeTerms.id
-        )
+        .eq("user_id", data.user.id)
+        .eq("terms_id", activeTerms.id)
         .maybeSingle();
 
       if (acceptanceError) {
-        console.error(
-          "❌ Terms acceptance lookup error:",
-          acceptanceError
-        );
+        return res.status(500).json({
+          success: false,
+          error: "Unable to check terms acceptance",
+        });
       }
 
       if (!acceptance) {
@@ -788,75 +633,35 @@ app.post("/login", async (req, res) => {
       }
     }
 
-    // ==================================================
-    // SUCCESS
-    // ==================================================
-
-    console.log(
-      "✅ LOGIN SUCCESS:",
-      user.email
-    );
+    // --------------------------------------------------
+    // RESPONSE
+    // --------------------------------------------------
 
     return res.json({
       success: true,
-
       message: "Login successful",
 
-      // ----------------------------------------------
-      // SUPABASE SESSION
-      // ----------------------------------------------
-
-      access_token:
-        authData.session.access_token,
-
-      refresh_token:
-        authData.session.refresh_token,
-
-      // ----------------------------------------------
-      // USER
-      // ----------------------------------------------
+      access_token: data.session.access_token,
+      refresh_token: data.session.refresh_token,
 
       user: {
-        id: user.id,
-
-        email:
-          user.email,
-
-        name:
-          user.name || "",
-
-        phone_number:
-          user.phone_number || null,
-
+        id: profile?.id || data.user.id,
+        email: data.user.email,
+        name: profile?.name || "",
+        phone_number: profile?.phone_number || null,
         profile_image_url:
-          user.profile_image_url || null,
+          profile?.profile_image_url || null,
       },
 
-      // ----------------------------------------------
-      // TERMS
-      // ----------------------------------------------
-
-      terms_required:
-        termsRequired,
-
-      terms_version:
-        termsVersion,
-
-      terms_content:
-        termsContent,
+      terms_required: termsRequired,
+      terms_version: termsVersion,
+      terms_content: termsContent,
     });
 
   } catch (err) {
-
-    console.error(
-      "❌ /login CRITICAL ERROR:"
-    );
-
-    console.error(err);
-
-    return res.status(500).json({
+    return res.status(401).json({
       success: false,
-      error: "Unable to process login",
+      error: "Invalid email/phone or password",
     });
   }
 });
