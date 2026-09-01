@@ -19,7 +19,7 @@ import ffmpeg from "fluent-ffmpeg"; // for video duration
 import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
 import pg from "pg";
 import PDFDocument from "pdfkit";
-import pdfParse from "pdf-parse";
+import { PDFParse } from "pdf-parse";
 import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
 import { createCanvas } from "canvas";
 import cron from "node-cron";
