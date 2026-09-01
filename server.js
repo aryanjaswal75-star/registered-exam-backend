@@ -154,9 +154,17 @@ function findResultByRollNumber(text, rollNumber) {
 // ======================================================
 
 async function extractResultPdfText(pdfBuffer) {
-  const parsed = await pdfParse(pdfBuffer);
+  const parser = new PDFParse({
+    data: pdfBuffer,
+  });
 
-  return parsed.text || "";
+  try {
+    const result = await parser.getText();
+
+    return result.text || "";
+  } finally {
+    await parser.destroy();
+  }
 }
 async function logAdminAction(actor, action, metadata = {}) {
   try {
