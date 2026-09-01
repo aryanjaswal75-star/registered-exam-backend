@@ -19,6 +19,9 @@ import ffmpeg from "fluent-ffmpeg"; // for video duration
 import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
 import pg from "pg";
 import PDFDocument from "pdfkit";
+import pdfParse from "pdf-parse";
+import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
+import { createCanvas } from "canvas";
 import cron from "node-cron";
 const { Pool } = pg;
 import jwt from "jsonwebtoken";
@@ -28,6 +31,133 @@ const pool = new Pool({
     rejectUnauthorized: false,
   },
 });
+// ======================================================
+// RESULT PDF UPLOAD
+// ======================================================
+
+const uploadResultPdf = multer({
+  storage: multer.memoryStorage(),
+
+  limits: {
+    fileSize: 50 * 1024 * 1024, // 50 MB
+  },
+
+  fileFilter: (req, file, cb) => {
+    if (file.mimetype === "application/pdf") {
+      cb(null, true);
+    } else {
+      cb(new Error("Only PDF files are allowed"));
+    }
+  },
+});
+// ======================================================
+// FIND RESULT BY ROLL NUMBER
+// ======================================================
+
+function findResultByRollNumber(text, rollNumber) {
+
+  const lines = text
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(Boolean);
+
+  for (const line of lines) {
+
+    // Escape roll number for regex
+    const escapedRoll =
+      rollNumber.replace(
+        /[.*+?^${}()|[\]\\]/g,
+        "\\$&"
+      );
+
+    const rollRegex =
+      new RegExp(
+        `\\b${escapedRoll}\\b`,
+        "i"
+      );
+
+    if (!rollRegex.test(line)) {
+      continue;
+    }
+
+    // --------------------------------------------------
+    // Try to extract numbers from row
+    // --------------------------------------------------
+
+    const numbers =
+      line.match(/\d+(?:\.\d+)?/g);
+
+    if (!numbers || numbers.length < 4) {
+      continue;
+    }
+
+    // First number is normally roll number
+    const rollIndex =
+      numbers.findIndex(
+        n => n === rollNumber
+      );
+
+    if (rollIndex === -1) {
+      continue;
+    }
+
+    const marks =
+      numbers[rollIndex + 1];
+
+    const total =
+      numbers[rollIndex + 2];
+
+    const passing =
+      numbers[rollIndex + 3];
+
+    if (
+      marks === undefined ||
+      total === undefined ||
+      passing === undefined
+    ) {
+      continue;
+    }
+
+    const resultMatch =
+      line.match(
+        /\b(passed|pass|failed|fail)\b/i
+      );
+
+    const result =
+      resultMatch
+        ? (
+            /passed|pass/i.test(
+              resultMatch[1]
+            )
+              ? "passed"
+              : "failed"
+          )
+        : (
+            Number(marks) >= Number(passing)
+              ? "passed"
+              : "failed"
+          );
+
+    return {
+      roll_number: rollNumber,
+      marks_obtained: Number(marks),
+      total_marks: Number(total),
+      passing_marks: Number(passing),
+      result,
+    };
+  }
+
+  return null;
+}
+// ======================================================
+// EXTRACT TEXT FROM PDF
+// ======================================================
+
+async function extractResultPdfText(pdfBuffer) {
+  const parsed = await pdfParse(pdfBuffer);
+
+  return parsed.text || "";
+}
 async function logAdminAction(actor, action, metadata = {}) {
   try {
 
@@ -2499,21 +2629,27 @@ app.get(
 );
 
 
+
+
 // ======================================================
-// GET EXAM RESULT BY ROLL NUMBER
+// ADMIN / SUBADMIN - UPLOAD SAMPLE PAPER
+// POST /admin/exams/:examId/sample-paper
+//
+// multipart/form-data
+// field: pdf
+// fields:
+//   title
+//   description
 // ======================================================
 
-app.get(
-  "/exam/:examId/result/:rollNumber",
+app.post(
+  "/admin/exams/:examId/sample-paper",
+  requireAuth,
+  requireAdminHierarchy(["admin", "subadmin"]),
+  uploadPdf.single("pdf"),
   async (req, res) => {
-
     try {
-
-      const {
-        examId,
-        rollNumber,
-      } = req.params;
-
+      const { examId } = req.params;
 
       if (!isUUID(examId)) {
         return res.status(400).json({
@@ -2522,53 +2658,203 @@ app.get(
         });
       }
 
+      if (!req.file) {
+        return res.status(400).json({
+          success: false,
+          error: "PDF file is required",
+        });
+      }
+
+      const {
+        title,
+        description,
+      } = req.body;
+
+      if (!title?.trim()) {
+        return res.status(400).json({
+          success: false,
+          error: "Title is required",
+        });
+      }
+
+      // --------------------------------------------------
+      // CHECK EXAM EXISTS
+      // --------------------------------------------------
+
+      const {
+        data: exam,
+        error: examError,
+      } = await supabaseAdmin
+        .from("exams")
+        .select("id")
+        .eq("id", examId)
+        .maybeSingle();
+
+      if (examError) {
+        throw examError;
+      }
+
+      if (!exam) {
+        return res.status(404).json({
+          success: false,
+          error: "Exam not found",
+        });
+      }
+
+      // --------------------------------------------------
+      // CREATE STORAGE PATH
+      // --------------------------------------------------
+
+      const safeName = req.file.originalname
+        .replace(/[^a-zA-Z0-9._-]/g, "_");
+
+      const filePath =
+        `${examId}/${Date.now()}-${uuidv4()}-${safeName}`;
+
+      // --------------------------------------------------
+      // UPLOAD PDF
+      // --------------------------------------------------
+
+      const {
+        error: uploadError,
+      } = await supabaseAdmin.storage
+        .from("sample-papers")
+        .upload(
+          filePath,
+          req.file.buffer,
+          {
+            contentType: "application/pdf",
+            upsert: false,
+          }
+        );
+
+      if (uploadError) {
+        throw uploadError;
+      }
+
+      // --------------------------------------------------
+      // INSERT DATABASE RECORD
+      // --------------------------------------------------
+
+      const {
+        data: paper,
+        error: dbError,
+      } = await supabaseAdmin
+        .from("sample_papers")
+        .insert({
+          exam_id: examId,
+          title: title.trim(),
+          description:
+            description?.trim() || null,
+          pdf_path: filePath,
+          pdf_file_name: req.file.originalname,
+          pdf_size_bytes: req.file.size,
+          uploaded_by: req.user.id,
+        })
+        .select(`
+          id,
+          exam_id,
+          title,
+          description,
+          pdf_file_name,
+          pdf_size_bytes,
+          is_active,
+          uploaded_by,
+          created_at,
+          updated_at
+        `)
+        .single();
+
+      if (dbError) {
+        // Delete uploaded file if DB insert fails
+        await supabaseAdmin.storage
+          .from("sample-papers")
+          .remove([filePath]);
+
+        throw dbError;
+      }
+
+      await logAdminAction(
+        req.user.id,
+        "upload_sample_paper",
+        {
+          exam_id: examId,
+          sample_paper_id: paper.id,
+          file_name: req.file.originalname,
+        }
+      );
+
+      return res.status(201).json({
+        success: true,
+        message: "Sample paper uploaded successfully",
+        paper,
+      });
+
+    } catch (err) {
+      console.error(
+        "❌ Upload sample paper:",
+        err
+      );
+
+      return res.status(500).json({
+        success: false,
+        error:
+          err.message ||
+          "Failed to upload sample paper",
+      });
+    }
+  }
+);
+// ======================================================
+// GET SAMPLE PAPERS
+// GET /exams/:examId/sample-papers
+// ======================================================
+
+app.get(
+  "/exams/:examId/sample-papers",
+  async (req, res) => {
+    try {
+      const { examId } = req.params;
+
+      if (!isUUID(examId)) {
+        return res.status(400).json({
+          success: false,
+          error: "Invalid exam ID",
+        });
+      }
 
       const {
         data,
         error,
-      } =
-        await supabase
-          .from("exam_results")
-          .select(`
-            id,
-            exam_id,
-            roll_number,
-            marks_obtained,
-            total_marks,
-            passing_marks,
-            result,
-            created_at
-          `)
-          .eq("exam_id", examId)
-          .eq(
-            "roll_number",
-            rollNumber.trim()
-          )
-          .maybeSingle();
-
+      } = await supabaseAdmin
+        .from("sample_papers")
+        .select(`
+          id,
+          exam_id,
+          title,
+          description,
+          pdf_file_name,
+          pdf_size_bytes,
+          created_at
+        `)
+        .eq("exam_id", examId)
+        .eq("is_active", true)
+        .order("created_at", {
+          ascending: false,
+        });
 
       if (error) {
         throw error;
       }
 
-
-      if (!data) {
-        return res.status(404).json({
-          success: false,
-          error: "Result not found",
-        });
-      }
-
-
       return res.json({
         success: true,
-        result: data,
+        papers: data || [],
       });
 
     } catch (err) {
-
       console.error(
-        "❌ GET result:",
+        "❌ GET sample papers:",
         err
       );
 
@@ -2580,23 +2866,363 @@ app.get(
   }
 );
 
-
 // ======================================================
-// HEALTH CHECK
+// GET SAMPLE PAPER DOWNLOAD URL
+// GET /sample-papers/:paperId/download
 // ======================================================
 
-app.get("/health", (req, res) => {
+app.get(
+  "/sample-papers/:paperId/download",
+  async (req, res) => {
+    try {
+      const { paperId } = req.params;
 
-  res.json({
-    success: true,
-    message: "Server is running",
-    razorpay:
-      razorpay !== null,
-  });
+      if (!isUUID(paperId)) {
+        return res.status(400).json({
+          success: false,
+          error: "Invalid paper ID",
+        });
+      }
 
-});
+      const {
+        data: paper,
+        error,
+      } = await supabaseAdmin
+        .from("sample_papers")
+        .select(`
+          id,
+          pdf_path,
+          pdf_file_name,
+          is_active
+        `)
+        .eq("id", paperId)
+        .maybeSingle();
 
+      if (error) {
+        throw error;
+      }
 
+      if (!paper) {
+        return res.status(404).json({
+          success: false,
+          error: "Sample paper not found",
+        });
+      }
+
+      if (!paper.is_active) {
+        return res.status(404).json({
+          success: false,
+          error: "Sample paper is inactive",
+        });
+      }
+
+      const {
+        data: signedData,
+        error: signedError,
+      } = await supabaseAdmin.storage
+        .from("sample-papers")
+        .createSignedUrl(
+          paper.pdf_path,
+          60 * 10
+        );
+
+      if (signedError) {
+        throw signedError;
+      }
+
+      return res.json({
+        success: true,
+        file_name: paper.pdf_file_name,
+        url: signedData.signedUrl,
+        expires_in: 600,
+      });
+
+    } catch (err) {
+      console.error(
+        "❌ Sample paper download:",
+        err
+      );
+
+      return res.status(500).json({
+        success: false,
+        error: "Unable to generate download URL",
+      });
+    }
+  }
+);
+// ======================================================
+// ADMIN / SUBADMIN UPLOAD EXAM RESULT PDF
+// ======================================================
+
+app.post(
+  "/admin/exams/:examId/result-pdf",
+  requireAuth,
+  requireAdminHierarchy(["admin", "subadmin"]),
+  uploadResultPdf.single("pdf"),
+  async (req, res) => {
+    try {
+      const { examId } = req.params;
+
+      if (!isUUID(examId)) {
+        return res.status(400).json({
+          success: false,
+          error: "Invalid exam ID",
+        });
+      }
+
+      if (!req.file) {
+        return res.status(400).json({
+          success: false,
+          error: "PDF file is required",
+        });
+      }
+
+      // --------------------------------------------------
+      // CHECK EXAM EXISTS
+      // --------------------------------------------------
+
+      const { data: exam, error: examError } =
+        await supabaseAdmin
+          .from("exams")
+          .select("id, title")
+          .eq("id", examId)
+          .maybeSingle();
+
+      if (examError) {
+        throw examError;
+      }
+
+      if (!exam) {
+        return res.status(404).json({
+          success: false,
+          error: "Exam not found",
+        });
+      }
+
+      // --------------------------------------------------
+      // STORAGE PATH
+      // --------------------------------------------------
+
+      const bucket = "exam-results";
+
+      const fileName =
+        `${examId}/result-${Date.now()}.pdf`;
+
+      // --------------------------------------------------
+      // UPLOAD PDF TO SUPABASE STORAGE
+      // --------------------------------------------------
+
+      const { error: uploadError } =
+        await supabaseAdmin.storage
+          .from(bucket)
+          .upload(
+            fileName,
+            req.file.buffer,
+            {
+              contentType: "application/pdf",
+              upsert: false,
+            }
+          );
+
+      if (uploadError) {
+        throw uploadError;
+      }
+
+      // --------------------------------------------------
+      // SAVE ONLY PDF INFORMATION
+      // --------------------------------------------------
+
+      const { data: resultUpload, error: dbError } =
+        await supabaseAdmin
+          .from("exam_result_uploads")
+          .insert({
+            exam_id: examId,
+            pdf_path: fileName,
+            pdf_file_name: req.file.originalname,
+            pdf_size_bytes: req.file.size,
+            extraction_status: "pending",
+            uploaded_by: req.user.id,
+          })
+          .select(`
+            id,
+            exam_id,
+            pdf_path,
+            pdf_file_name,
+            pdf_size_bytes,
+            extraction_status,
+            uploaded_by,
+            created_at
+          `)
+          .single();
+
+      if (dbError) {
+        // Delete uploaded PDF if DB insert fails
+        await supabaseAdmin.storage
+          .from(bucket)
+          .remove([fileName]);
+
+        throw dbError;
+      }
+
+      return res.json({
+        success: true,
+        message: "Result PDF uploaded successfully",
+
+        result_upload: resultUpload,
+      });
+
+    } catch (err) {
+      console.error(
+        "❌ Upload result PDF:",
+        err
+      );
+
+      return res.status(500).json({
+        success: false,
+        error: err.message || "Failed to upload result PDF",
+      });
+    }
+  }
+);
+// ======================================================
+// GET EXAM RESULT BY ROLL NUMBER
+// READ DIRECTLY FROM RESULT PDF
+// NOTHING IS STORED IN exam_results
+// ======================================================
+
+app.get(
+  "/exam/:examId/result/:rollNumber",
+  async (req, res) => {
+    try {
+      const { examId, rollNumber } = req.params;
+
+      if (!isUUID(examId)) {
+        return res.status(400).json({
+          success: false,
+          error: "Invalid exam ID",
+        });
+      }
+
+      const searchRoll =
+        decodeURIComponent(rollNumber).trim();
+
+      if (!searchRoll) {
+        return res.status(400).json({
+          success: false,
+          error: "Roll number is required",
+        });
+      }
+
+      // --------------------------------------------------
+      // GET LATEST RESULT PDF
+      // --------------------------------------------------
+
+      const { data: upload, error: uploadError } =
+        await supabaseAdmin
+          .from("exam_result_uploads")
+          .select(`
+            id,
+            exam_id,
+            pdf_path,
+            pdf_file_name,
+            extraction_status,
+            created_at
+          `)
+          .eq("exam_id", examId)
+          .order("created_at", {
+            ascending: false,
+          })
+          .limit(1)
+          .maybeSingle();
+
+      if (uploadError) {
+        throw uploadError;
+      }
+
+      if (!upload) {
+        return res.status(404).json({
+          success: false,
+          error: "Result PDF has not been uploaded",
+        });
+      }
+
+      // --------------------------------------------------
+      // DOWNLOAD PDF
+      // --------------------------------------------------
+
+      const { data: pdfData, error: downloadError } =
+        await supabaseAdmin.storage
+          .from("exam-results")
+          .download(upload.pdf_path);
+
+      if (downloadError) {
+        throw downloadError;
+      }
+
+      if (!pdfData) {
+        return res.status(404).json({
+          success: false,
+          error: "Result PDF not found",
+        });
+      }
+
+      // --------------------------------------------------
+      // PDF -> BUFFER
+      // --------------------------------------------------
+
+      const pdfBuffer =
+        Buffer.from(await pdfData.arrayBuffer());
+
+      // --------------------------------------------------
+      // EXTRACT TEXT
+      // --------------------------------------------------
+
+      const extractedText =
+        await extractResultPdfText(pdfBuffer);
+
+      // --------------------------------------------------
+      // FIND ROLL NUMBER
+      // --------------------------------------------------
+
+      const result =
+        findResultByRollNumber(
+          extractedText,
+          searchRoll
+        );
+
+      if (!result) {
+        return res.status(404).json({
+          success: false,
+          error: "Result not found for this roll number",
+        });
+      }
+
+      return res.json({
+        success: true,
+
+        result: {
+          exam_id: examId,
+          roll_number: result.roll_number,
+          marks_obtained: result.marks_obtained,
+          total_marks: result.total_marks,
+          passing_marks: result.passing_marks,
+          result: result.result,
+        },
+      });
+
+    } catch (err) {
+      console.error(
+        "❌ GET result:",
+        err
+      );
+
+      return res.status(500).json({
+        success: false,
+        error: "Unable to read result PDF",
+      });
+    }
+  }
+);
 // ======================================================
 // GLOBAL ERROR HANDLER
 // ======================================================
