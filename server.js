@@ -61,7 +61,6 @@ app.use(cors({
 }));
 // ✅ MUST BE BEFORE EVERYTHING
 app.use("/razorpay/webhook", express.raw({ type: "application/json" }));
-app.use(express.json());
 // Rate limiter for auth & KYC endpoints
 const limiter = rateLimit({
   windowMs: 1 * 60 * 1000, // 1 minute
@@ -339,12 +338,12 @@ const upload = multer({
 });
 
 app.use((req, res, next) => {
+  const contentType = req.headers["content-type"] || "";
 
-  const contentType =
-    req.headers["content-type"] || "";
-
+  // Don't parse profile image here
   if (
-    contentType.startsWith("multipart/form-data")
+    contentType.startsWith("multipart/form-data") &&
+    req.path !== "/users/profile-image"
   ) {
     return upload.none()(req, res, next);
   }
