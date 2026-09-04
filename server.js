@@ -1887,10 +1887,10 @@ app.post("/api/candidate/profile", async (req, res) => {
       state,
       pincode,
 
-      aadhaar_verified,
+      
       aadhaar_last_four,
 
-      education_verified,
+      
       highest_qualification,
       qualification_name,
       specialization,
@@ -1916,8 +1916,6 @@ app.post("/api/candidate/profile", async (req, res) => {
 
       preferred_job_role,
 
-      information_declaration_accepted,
-      declaration_accepted_at
     } = req.body;
 
 
@@ -2043,10 +2041,7 @@ app.post("/api/candidate/profile", async (req, res) => {
 
         preferred_job_role,
 
-        information_declaration_accepted:
-          information_declaration_accepted ?? false,
-
-        declaration_accepted_at
+       
       })
       .select()
       .single();
@@ -2297,6 +2292,83 @@ app.put("/api/candidate/profile", async (req, res) => {
     });
   }
 });
+app.patch(
+  "/api/admin/candidates/:candidateId/verify",
+  requireAuth,
+  requireAdminHierarchy(["admin", "subadmin"]),
+  async (req, res) => {
+    try {
+      const { candidateId } = req.params;
+
+      const {
+        aadhaar_verified,
+        education_verified,
+        experience_verified
+      } = req.body;
+
+      const updates = {};
+
+      if (aadhaar_verified !== undefined) {
+        updates.aadhaar_verified = Boolean(aadhaar_verified);
+      }
+
+      if (education_verified !== undefined) {
+        updates.education_verified = Boolean(education_verified);
+      }
+
+      if (experience_verified !== undefined) {
+        updates.experience_verified = Boolean(experience_verified);
+      }
+
+      if (Object.keys(updates).length === 0) {
+        return res.status(400).json({
+          success: false,
+          message: "No verification field provided"
+        });
+      }
+
+      updates.updated_at = new Date().toISOString();
+
+      const { data, error } = await supabaseAdmin
+        .from("candidate_profiles")
+        .update(updates)
+        .eq("id", candidateId)
+        .select(`
+          id,
+          user_id,
+          full_name,
+          aadhaar_verified,
+          education_verified,
+          experience_verified,
+          updated_at
+        `)
+        .single();
+
+      if (error) {
+        console.error("Admin verification error:", error);
+
+        return res.status(500).json({
+          success: false,
+          message: "Failed to update verification status"
+        });
+      }
+
+      return res.status(200).json({
+        success: true,
+        message: "Candidate verification updated successfully",
+        candidate: data
+      });
+
+    } catch (error) {
+      console.error("Admin verify endpoint error:", error);
+
+      return res.status(500).json({
+        success: false,
+        message: "Internal server error"
+      });
+    }
+  }
+);
 // ======================================================
 // RECRUITER PROFILE
 // ======================================================
