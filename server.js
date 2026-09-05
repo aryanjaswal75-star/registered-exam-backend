@@ -216,8 +216,21 @@ app.use(cors({
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   allowedHeaders: ["Content-Type", "Authorization", "X-Admin-Key"],
 }));
-// ✅ MUST BE BEFORE EVERYTHING
-app.use("/razorpay/webhook", express.raw({ type: "application/json" }));
+// ======================================================
+// BODY PARSERS
+// ======================================================
+
+// Razorpay webhook MUST use raw body
+app.use(
+  "/razorpay/webhook",
+  express.raw({ type: "application/json" })
+);
+
+// Normal JSON requests
+app.use(express.json());
+
+// URL-encoded requests
+app.use(express.urlencoded({ extended: true }));
 // Rate limiter for auth & KYC endpoints
 const limiter = rateLimit({
   windowMs: 1 * 60 * 1000, // 1 minute
