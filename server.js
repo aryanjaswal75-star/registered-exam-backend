@@ -3832,7 +3832,7 @@ if (education_verified !== undefined) {
 // ======================================================
 
 // CREATE RECRUITER PROFILE
-app.get(
+app.post(
   "/api/recruiter/profile",
   requireAuth,
   async (req, res) => {
