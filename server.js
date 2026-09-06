@@ -1880,158 +1880,18 @@ app.post(
 // CANDIDATE PROFILE
 // ======================================================
 
+// ======================================================
 // CREATE CANDIDATE PROFILE
-app.post("/api/candidate/profile", async (req, res) => {
-  try {
-    const authHeader = req.headers.authorization;
+// ======================================================
 
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
-      return res.status(401).json({
-        success: false,
-        message: "Authorization token required"
-      });
-    }
+app.post(
+  "/api/candidate/profile",
+  requireAuth,
+  async (req, res) => {
+    try {
+      const userId = req.user.id;
 
-    const token = authHeader.split(" ")[1];
-
-    // Get logged-in Supabase user
-    const {
-      data: { user },
-      error: userError
-    } = await supabase.auth.getUser(token);
-
-    if (userError || !user) {
-      return res.status(401).json({
-        success: false,
-        message: "Unauthorized"
-      });
-    }
-
-    const {
-      full_name,
-      date_of_birth,
-      gender,
-
-      phone_number,
-      alternative_phone_number,
-
-      email,
-      alternative_email,
-
-      address,
-      city,
-      state,
-      pincode,
-
-      
-      aadhaar_last_four,
-
-      
-      highest_qualification,
-      qualification_name,
-      specialization,
-      university_or_board,
-      passing_year,
-      percentage,
-
-      has_experience,
-      experience_type,
-      total_experience_months,
-
-      company_name,
-      job_title,
-      experience_start_date,
-      experience_end_date,
-      experience_description,
-
-      self_experience_title,
-      self_experience_description,
-      self_experience_start_date,
-      self_experience_end_date,
-      self_experience_proof_available,
-
-      preferred_job_role,
-
-    } = req.body;
-
-
-    // --------------------------------------------------
-    // REQUIRED FIELDS
-    // --------------------------------------------------
-
-    if (!full_name) {
-      return res.status(400).json({
-        success: false,
-        message: "Full name is required"
-      });
-    }
-
-    if (!phone_number) {
-      return res.status(400).json({
-        success: false,
-        message: "Phone number is required"
-      });
-    }
-
-    if (!email) {
-      return res.status(400).json({
-        success: false,
-        message: "Email is required"
-      });
-    }
-
-    if (!aadhaar_last_four) {
-      return res.status(400).json({
-        success: false,
-        message: "Aadhaar last four digits are required"
-      });
-    }
-
-    if (!highest_qualification) {
-      return res.status(400).json({
-        success: false,
-        message: "Highest qualification is required"
-      });
-    }
-
-
-    // --------------------------------------------------
-    // CHECK EXISTING PROFILE
-    // --------------------------------------------------
-
-    const { data: existingProfile, error: existingError } =
-      await supabase
-        .from("candidate_profiles")
-        .select("id")
-        .eq("user_id", user.id)
-        .maybeSingle();
-
-    if (existingError) {
-      console.error("Existing profile check error:", existingError);
-
-      return res.status(500).json({
-        success: false,
-        message: "Failed to check candidate profile"
-      });
-    }
-
-    if (existingProfile) {
-      return res.status(409).json({
-        success: false,
-        message: "Candidate profile already exists"
-      });
-    }
-
-
-    // --------------------------------------------------
-    // CREATE PROFILE
-    // --------------------------------------------------
-
-    const { data, error } = await supabase
-      .from("candidate_profiles")
-      .insert({
-        user_id: user.id,
-
+      const {
         full_name,
         date_of_birth,
         gender,
@@ -2047,10 +1907,8 @@ app.post("/api/candidate/profile", async (req, res) => {
         state,
         pincode,
 
-        aadhaar_verified: aadhaar_verified ?? false,
         aadhaar_last_four,
 
-        education_verified: education_verified ?? false,
         highest_qualification,
         qualification_name,
         specialization,
@@ -2058,9 +1916,9 @@ app.post("/api/candidate/profile", async (req, res) => {
         passing_year,
         percentage,
 
-        has_experience: has_experience ?? false,
+        has_experience,
         experience_type,
-        total_experience_months: total_experience_months ?? 0,
+        total_experience_months,
 
         company_name,
         job_title,
@@ -2072,45 +1930,270 @@ app.post("/api/candidate/profile", async (req, res) => {
         self_experience_description,
         self_experience_start_date,
         self_experience_end_date,
-        self_experience_proof_available:
-          self_experience_proof_available ?? false,
+        self_experience_proof_available,
 
         preferred_job_role,
+      } = req.body;
 
-       
-      })
-      .select()
-      .single();
+      // --------------------------------------------------
+      // REQUIRED FIELDS
+      // --------------------------------------------------
 
-    if (error) {
-      console.error("Create candidate profile error:", error);
+      if (!full_name?.trim()) {
+        return res.status(400).json({
+          success: false,
+          message: "Full name is required",
+        });
+      }
+
+      if (!phone_number?.trim()) {
+        return res.status(400).json({
+          success: false,
+          message: "Phone number is required",
+        });
+      }
+
+      if (!email?.trim()) {
+        return res.status(400).json({
+          success: false,
+          message: "Email is required",
+        });
+      }
+
+      if (!aadhaar_last_four?.trim()) {
+        return res.status(400).json({
+          success: false,
+          message: "Aadhaar last four digits are required",
+        });
+      }
+
+      if (!/^\d{4}$/.test(aadhaar_last_four.trim())) {
+        return res.status(400).json({
+          success: false,
+          message: "Aadhaar last four digits must contain exactly 4 digits",
+        });
+      }
+
+      if (!highest_qualification?.trim()) {
+        return res.status(400).json({
+          success: false,
+          message: "Highest qualification is required",
+        });
+      }
+
+      // --------------------------------------------------
+      // EXPERIENCE NORMALIZATION
+      // --------------------------------------------------
+
+      const experienced =
+        has_experience === true ||
+        has_experience === "true" ||
+        experience_type === "formal" ||
+        experience_type === "both" ||
+        experience_type === "experienced";
+
+      const finalExperienceType =
+        experienced
+          ? experience_type || "formal"
+          : "none";
+
+      // --------------------------------------------------
+      // CHECK EXISTING PROFILE
+      // --------------------------------------------------
+
+      const {
+        data: existingProfile,
+        error: existingError,
+      } = await supabaseAdmin
+        .from("candidate_profiles")
+        .select("id")
+        .eq("user_id", userId)
+        .maybeSingle();
+
+      if (existingError) {
+        console.error(
+          "Existing candidate profile check error:",
+          existingError
+        );
+
+        return res.status(500).json({
+          success: false,
+          message: "Failed to check candidate profile",
+        });
+      }
+
+      if (existingProfile) {
+        return res.status(409).json({
+          success: false,
+          message: "Candidate profile already exists",
+        });
+      }
+
+      // --------------------------------------------------
+      // CREATE PROFILE
+      // --------------------------------------------------
+
+      const { data, error } = await supabaseAdmin
+        .from("candidate_profiles")
+        .insert({
+          user_id: userId,
+
+          full_name: full_name.trim(),
+          date_of_birth: date_of_birth || null,
+          gender: gender || null,
+
+          phone_number: phone_number.trim(),
+          alternative_phone_number:
+            alternative_phone_number?.trim() || null,
+
+          email: email.trim().toLowerCase(),
+          alternative_email:
+            alternative_email?.trim().toLowerCase() || null,
+
+          address: address?.trim() || null,
+          city: city?.trim() || null,
+          state: state?.trim() || null,
+          pincode: pincode?.trim() || null,
+
+          // New candidates are not verified automatically.
+          aadhaar_verified: false,
+          aadhaar_last_four:
+            aadhaar_last_four.trim(),
+
+          education_verified: false,
+          highest_qualification:
+            highest_qualification.trim(),
+
+          qualification_name:
+            qualification_name?.trim() || null,
+
+          specialization:
+            specialization?.trim() || null,
+
+          university_or_board:
+            university_or_board?.trim() || null,
+
+          passing_year:
+            passing_year !== null &&
+            passing_year !== undefined &&
+            passing_year !== ""
+              ? Number(passing_year)
+              : null,
+
+          percentage:
+            percentage !== null &&
+            percentage !== undefined &&
+            percentage !== ""
+              ? Number(percentage)
+              : null,
+
+          has_experience: experienced,
+
+          experience_type:
+            finalExperienceType,
+
+          total_experience_months:
+            experienced &&
+            total_experience_months !== null &&
+            total_experience_months !== undefined &&
+            total_experience_months !== ""
+              ? Number(total_experience_months)
+              : 0,
+
+          company_name:
+            experienced
+              ? company_name?.trim() || null
+              : null,
+
+          job_title:
+            experienced
+              ? job_title?.trim() || null
+              : null,
+
+          experience_start_date:
+            experienced
+              ? experience_start_date || null
+              : null,
+
+          experience_end_date:
+            experienced
+              ? experience_end_date || null
+              : null,
+
+          experience_description:
+            experienced
+              ? experience_description?.trim() || null
+              : null,
+
+          self_experience_title:
+            experienced
+              ? self_experience_title?.trim() || null
+              : null,
+
+          self_experience_description:
+            experienced
+              ? self_experience_description?.trim() || null
+              : null,
+
+          self_experience_start_date:
+            experienced
+              ? self_experience_start_date || null
+              : null,
+
+          self_experience_end_date:
+            experienced
+              ? self_experience_end_date || null
+              : null,
+
+          self_experience_proof_available:
+            experienced &&
+            (
+              self_experience_proof_available === true ||
+              self_experience_proof_available === "true"
+            ),
+
+          preferred_job_role:
+            preferred_job_role?.trim() || null,
+
+          status: "pending",
+        })
+        .select("*")
+        .single();
+
+      if (error) {
+        console.error(
+          "Create candidate profile error:",
+          error
+        );
+
+        return res.status(500).json({
+          success: false,
+          message: error.message,
+        });
+      }
+
+      return res.status(201).json({
+        success: true,
+        message:
+          "Candidate profile created successfully",
+        profile: data,
+      });
+
+    } catch (error) {
+      console.error(
+        "❌ Candidate profile POST error:",
+        error
+      );
 
       return res.status(500).json({
         success: false,
-        message: error.message
+        message:
+          error?.message ||
+          "Internal server error",
       });
     }
-
-
-    // --------------------------------------------------
-    // SUCCESS
-    // --------------------------------------------------
-
-    return res.status(201).json({
-      success: true,
-      message: "Candidate profile created successfully",
-      profile: data
-    });
-
-  } catch (error) {
-    console.error("Candidate profile POST error:", error);
-
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error"
-    });
   }
-});
+);
 
 
 // ======================================================
@@ -2337,24 +2420,23 @@ app.patch(
       const { candidateId } = req.params;
 
       const {
-        aadhaar_verified,
-        education_verified,
-        experience_verified
-      } = req.body;
+  aadhaar_verified,
+  education_verified
+} = req.body;
 
-      const updates = {};
+const updates = {};
 
-      if (aadhaar_verified !== undefined) {
-        updates.aadhaar_verified = Boolean(aadhaar_verified);
-      }
+if (aadhaar_verified !== undefined) {
+  updates.aadhaar_verified = Boolean(
+    aadhaar_verified
+  );
+}
 
-      if (education_verified !== undefined) {
-        updates.education_verified = Boolean(education_verified);
-      }
-
-      if (experience_verified !== undefined) {
-        updates.experience_verified = Boolean(experience_verified);
-      }
+if (education_verified !== undefined) {
+  updates.education_verified = Boolean(
+    education_verified
+  );
+}
 
       if (Object.keys(updates).length === 0) {
         return res.status(400).json({
@@ -2410,7 +2492,10 @@ app.patch(
 // ======================================================
 
 // CREATE RECRUITER PROFILE
-app.post("/api/recruiter/profile", async (req, res) => {
+app.get(
+  "/api/recruiter/profile",
+  requireAuth,
+  async (req, res) => {
   try {
     const userId = req.user.id;
 
