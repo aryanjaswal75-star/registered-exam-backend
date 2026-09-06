@@ -237,7 +237,7 @@ const limiter = rateLimit({
   max: 5,
   message: { success: false, error: 'Too many requests, try again later.' },
 });
-app.use(['/login','/users', '/api/kyc/submit'], limiter);
+app.use(['/login', limiter);
 // 1️⃣ Allowed MIME types (must be **global**)
 const allowedTypes = ['image/jpeg', 'image/png', 'image/jpg'];
 // Trust proxy for correct client IP
