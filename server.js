@@ -69,10 +69,25 @@ const uploadPdf = multer({
     }
   },
 });
+
+// ======================================================
+// NORMALIZE EMAIL / PHONE
+// ======================================================
+
+function normalizeEmail(email) {
+  return String(email || "")
+    .trim()
+    .toLowerCase();
+}
+
+function normalizePhone(phone) {
+  return String(phone || "")
+    .trim()
+    .replace(/[\s()-]/g, "");
+}
 // ======================================================
 // FIND RESULT BY ROLL NUMBER
 // ======================================================
-
 function findResultByRollNumber(text, rollNumber) {
 
   const lines = text
