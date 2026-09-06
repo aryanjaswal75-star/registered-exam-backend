@@ -523,12 +523,22 @@ app.use((req, res, next) => {
 // Multer setup for profile image (max 500 KB)
 const uploadProfile = multer({
   storage: multer.memoryStorage(),
-  limits: {}, // 500 KB
+  limits: {
+    fileSize: 200 * 1024, // 200 KB
+  },
   fileFilter: (req, file, cb) => {
-    const allowedTypes = ['image/jpeg', 'image/png', 'image/jpg'];
-    if (allowedTypes.includes(file.mimetype)) cb(null, true);
-    else cb(new Error("Only JPEG/PNG images are allowed"));
-  }
+    const allowedTypes = [
+      "image/jpeg",
+      "image/png",
+      "image/jpg",
+    ];
+
+    if (allowedTypes.includes(file.mimetype)) {
+      cb(null, true);
+    } else {
+      cb(new Error("Only JPEG/PNG images are allowed"));
+    }
+  },
 });
 // POST /api/verify-admin-key
 app.post("/api/verify-admin-key", async (req, res) => {
@@ -1224,15 +1234,12 @@ app.post("/reset-password", async (req, res) => {
 // multipart/form-data
 // Field name: image
 // ======================================================
-
 app.post(
   "/users/profile-image",
   requireAuth,
   uploadProfile.single("image"),
   async (req, res) => {
-
     try {
-
       const userId = req.user.id;
       const bucket = "profile";
 
@@ -1251,24 +1258,27 @@ app.post(
       // RESIZE + COMPRESS
       // --------------------------------------------------
 
-      const resizedImage =
-        await sharp(req.file.buffer)
-          .resize(512, 512, {
-            fit: "cover",
-          })
-          .jpeg({
-            quality: 80,
-          })
-          .toBuffer();
+      const resizedImage = await sharp(req.file.buffer)
+        .resize(512, 512, {
+          fit: "cover",
+        })
+        .jpeg({
+          quality: 80,
+        })
+        .toBuffer();
 
       // --------------------------------------------------
       // CHECK FINAL SIZE
       // --------------------------------------------------
 
-      if (resizedImage.length > 500 * 1024) {
+      const imageSizeKb = Number(
+        (resizedImage.length / 1024).toFixed(2)
+      );
+
+      if (resizedImage.length > 200 * 1024) {
         return res.status(400).json({
           success: false,
-          error: "Image exceeds 500 KB",
+          error: `Image exceeds 200 KB. Compressed size is ${imageSizeKb} KB.`,
         });
       }
 
@@ -1288,10 +1298,9 @@ app.post(
       const {
         data: existingFiles,
         error: listError,
-      } =
-        await supabaseAdmin.storage
-          .from(bucket)
-          .list(`${userId}/`);
+      } = await supabaseAdmin.storage
+        .from(bucket)
+        .list(`${userId}/`);
 
       if (listError) {
         console.warn(
@@ -1308,19 +1317,15 @@ app.post(
         existingFiles &&
         existingFiles.length > 0
       ) {
-
-        const oldFilePaths =
-          existingFiles.map(
-            file =>
-              `${userId}/${file.name}`
-          );
+        const oldFilePaths = existingFiles.map(
+          (file) => `${userId}/${file.name}`
+        );
 
         const {
           error: removeError,
-        } =
-          await supabaseAdmin.storage
-            .from(bucket)
-            .remove(oldFilePaths);
+        } = await supabaseAdmin.storage
+          .from(bucket)
+          .remove(oldFilePaths);
 
         if (removeError) {
           console.warn(
@@ -1336,17 +1341,16 @@ app.post(
 
       const {
         error: uploadError,
-      } =
-        await supabaseAdmin.storage
-          .from(bucket)
-          .upload(
-            fileName,
-            resizedImage,
-            {
-              contentType: "image/jpeg",
-              upsert: true,
-            }
-          );
+      } = await supabaseAdmin.storage
+        .from(bucket)
+        .upload(
+          fileName,
+          resizedImage,
+          {
+            contentType: "image/jpeg",
+            upsert: true,
+          }
+        );
 
       if (uploadError) {
         throw uploadError;
@@ -1358,15 +1362,19 @@ app.post(
 
       const {
         error: updateError,
-      } =
-        await supabaseAdmin
-          .from("users")
-          .update({
-            profile_image_url: fileName,
-          })
-          .eq("id", userId);
+      } = await supabaseAdmin
+        .from("users")
+        .update({
+          profile_image_url: fileName,
+        })
+        .eq("id", userId);
 
       if (updateError) {
+        // Remove uploaded file if DB update fails
+        await supabaseAdmin.storage
+          .from(bucket)
+          .remove([fileName]);
+
         throw updateError;
       }
 
@@ -1377,11 +1385,12 @@ app.post(
       return res.json({
         success: true,
         profile_image_path: fileName,
+        image_size_kb: imageSizeKb,
+        image_size_bytes: resizedImage.length,
         message: "Profile image updated",
       });
 
     } catch (err) {
-
       console.error(
         "Profile image upload error:",
         err
@@ -1396,7 +1405,6 @@ app.post(
     }
   }
 );
-
 
 // ======================================================
 // GET USER PROFILE
