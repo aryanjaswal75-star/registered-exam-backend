@@ -1883,6 +1883,14 @@ app.post(
 // ======================================================
 // CREATE CANDIDATE PROFILE
 // ======================================================
+// ======================================================
+// CANDIDATE PROFILE
+// ======================================================
+
+// ======================================================
+// CREATE CANDIDATE PROFILE
+// POST /api/candidate/profile
+// ======================================================
 
 app.post(
   "/api/candidate/profile",
@@ -1933,81 +1941,577 @@ app.post(
         self_experience_proof_available,
 
         preferred_job_role,
+
+        information_declaration_accepted,
       } = req.body;
 
-      // --------------------------------------------------
-      // REQUIRED FIELDS
-      // --------------------------------------------------
+      // ==================================================
+      // NORMALIZE BASIC VALUES
+      // ==================================================
 
-      if (!full_name?.trim()) {
+      const fullName =
+        String(full_name || "").trim();
+
+      const phone =
+        String(phone_number || "").trim();
+
+      const alternativePhone =
+        String(
+          alternative_phone_number || ""
+        ).trim();
+
+      const primaryEmail =
+        String(email || "")
+          .trim()
+          .toLowerCase();
+
+      const alternativeEmail =
+        String(
+          alternative_email || ""
+        )
+          .trim()
+          .toLowerCase();
+
+      const aadhaarLastFour =
+        String(
+          aadhaar_last_four || ""
+        ).trim();
+
+      const highestQualification =
+        String(
+          highest_qualification || ""
+        ).trim();
+
+      const cityValue =
+        String(city || "").trim();
+
+      const stateValue =
+        String(state || "").trim();
+
+      const pincodeValue =
+        String(pincode || "").trim();
+
+      const preferredRole =
+        String(
+          preferred_job_role || ""
+        ).trim();
+
+      // ==================================================
+      // REQUIRED FIELDS
+      // Match frontend requirements
+      // ==================================================
+
+      if (!fullName) {
         return res.status(400).json({
           success: false,
           message: "Full name is required",
         });
       }
 
-      if (!phone_number?.trim()) {
+      if (!date_of_birth) {
         return res.status(400).json({
           success: false,
-          message: "Phone number is required",
+          message: "Date of birth is required",
         });
       }
 
-      if (!email?.trim()) {
+      if (!gender) {
+        return res.status(400).json({
+          success: false,
+          message: "Gender is required",
+        });
+      }
+
+      if (
+        !/^\d{10}$/.test(phone)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Phone number must contain exactly 10 digits",
+        });
+      }
+
+      if (
+        !/^\d{10}$/.test(
+          alternativePhone
+        )
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Alternative phone number must contain exactly 10 digits",
+        });
+      }
+
+      if (!primaryEmail) {
         return res.status(400).json({
           success: false,
           message: "Email is required",
         });
       }
 
-      if (!aadhaar_last_four?.trim()) {
+      if (
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(
+          primaryEmail
+        )
+      ) {
         return res.status(400).json({
           success: false,
-          message: "Aadhaar last four digits are required",
+          message:
+            "Invalid email address",
         });
       }
 
-      if (!/^\d{4}$/.test(aadhaar_last_four.trim())) {
+      if (!alternativeEmail) {
         return res.status(400).json({
           success: false,
-          message: "Aadhaar last four digits must contain exactly 4 digits",
+          message:
+            "Alternative email is required",
         });
       }
 
-      if (!highest_qualification?.trim()) {
+      if (
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(
+          alternativeEmail
+        )
+      ) {
         return res.status(400).json({
           success: false,
-          message: "Highest qualification is required",
+          message:
+            "Invalid alternative email address",
         });
       }
 
-      // --------------------------------------------------
+      if (
+        primaryEmail ===
+        alternativeEmail
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Alternative email must be different from primary email",
+        });
+      }
+
+      if (!address?.trim()) {
+        return res.status(400).json({
+          success: false,
+          message: "Address is required",
+        });
+      }
+
+      if (!cityValue) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "City / District is required",
+        });
+      }
+
+      if (!stateValue) {
+        return res.status(400).json({
+          success: false,
+          message: "State is required",
+        });
+      }
+
+      if (
+        !/^\d{6}$/.test(
+          pincodeValue
+        )
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "PIN Code must contain exactly 6 digits",
+        });
+      }
+
+      if (
+        !/^\d{4}$/.test(
+          aadhaarLastFour
+        )
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Aadhaar last four digits must contain exactly 4 digits",
+        });
+      }
+
+      if (
+        !highestQualification
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Highest qualification is required",
+        });
+      }
+
+      if (
+        !qualification_name?.trim()
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Qualification name is required",
+        });
+      }
+
+      if (
+        !specialization?.trim()
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Specialization is required",
+        });
+      }
+
+      if (
+        !university_or_board?.trim()
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "University / Board is required",
+        });
+      }
+
+      // ==================================================
+      // PASSING YEAR
+      // ==================================================
+
+      if (
+        passing_year ===
+          undefined ||
+        passing_year === null ||
+        passing_year === ""
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Passing year is required",
+        });
+      }
+
+      const passingYearNumber =
+        Number(passing_year);
+
+      const currentYear =
+        new Date().getFullYear();
+
+      if (
+        !Number.isInteger(
+          passingYearNumber
+        ) ||
+        passingYearNumber < 1950 ||
+        passingYearNumber >
+          currentYear
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            `Passing year must be between 1950 and ${currentYear}`,
+        });
+      }
+
+      // ==================================================
+      // PERCENTAGE
+      // ==================================================
+
+      if (
+        percentage ===
+          undefined ||
+        percentage === null ||
+        percentage === ""
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Percentage / CGPA is required",
+        });
+      }
+
+      const percentageNumber =
+        Number(percentage);
+
+      if (
+        !Number.isFinite(
+          percentageNumber
+        ) ||
+        percentageNumber < 0 ||
+        percentageNumber > 100
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Percentage / CGPA must be between 0 and 100",
+        });
+      }
+
+      // ==================================================
       // EXPERIENCE NORMALIZATION
-      // --------------------------------------------------
+      //
+      // none
+      // formal
+      // self_experience
+      // both
+      // ==================================================
+
+      const allowedExperienceTypes = [
+        "none",
+        "formal",
+        "self_experience",
+        "both",
+      ];
+
+      let finalExperienceType =
+        String(
+          experience_type || ""
+        ).trim();
+
+      if (
+        !allowedExperienceTypes.includes(
+          finalExperienceType
+        )
+      ) {
+        finalExperienceType =
+          has_experience === true ||
+          has_experience === "true"
+            ? "formal"
+            : "none";
+      }
 
       const experienced =
-        has_experience === true ||
-        has_experience === "true" ||
-        experience_type === "formal" ||
-        experience_type === "both" ||
-        experience_type === "experienced";
+        finalExperienceType !==
+        "none";
 
-      const finalExperienceType =
-        experienced
-          ? experience_type || "formal"
-          : "none";
+      // ==================================================
+      // FORMAL EXPERIENCE VALIDATION
+      // ==================================================
 
-      // --------------------------------------------------
+      const showsFormalExperience =
+        finalExperienceType ===
+          "formal" ||
+        finalExperienceType ===
+          "both";
+
+      if (showsFormalExperience) {
+        if (
+          !company_name?.trim()
+        ) {
+          return res.status(400).json({
+            success: false,
+            message:
+              "Company name is required for formal experience",
+          });
+        }
+
+        if (
+          !job_title?.trim()
+        ) {
+          return res.status(400).json({
+            success: false,
+            message:
+              "Job title is required for formal experience",
+          });
+        }
+
+        if (
+          total_experience_months ===
+            undefined ||
+          total_experience_months ===
+            null ||
+          total_experience_months ===
+            ""
+        ) {
+          return res.status(400).json({
+            success: false,
+            message:
+              "Total experience is required",
+          });
+        }
+
+        const months =
+          Number(
+            total_experience_months
+          );
+
+        if (
+          !Number.isInteger(
+            months
+          ) ||
+          months < 1
+        ) {
+          return res.status(400).json({
+            success: false,
+            message:
+              "Total experience must be a valid number of months",
+          });
+        }
+
+        if (
+          !experience_start_date
+        ) {
+          return res.status(400).json({
+            success: false,
+            message:
+              "Employment start date is required",
+          });
+        }
+
+        if (
+          !experience_end_date
+        ) {
+          return res.status(400).json({
+            success: false,
+            message:
+              "Employment end date is required",
+          });
+        }
+
+        if (
+          experience_end_date <
+          experience_start_date
+        ) {
+          return res.status(400).json({
+            success: false,
+            message:
+              "Employment end date cannot be before start date",
+          });
+        }
+
+        if (
+          !experience_description?.trim()
+        ) {
+          return res.status(400).json({
+            success: false,
+            message:
+              "Employment description is required",
+          });
+        }
+      }
+
+      // ==================================================
+      // SELF EXPERIENCE VALIDATION
+      // ==================================================
+
+      const showsSelfExperience =
+        finalExperienceType ===
+          "self_experience" ||
+        finalExperienceType ===
+          "both";
+
+      if (showsSelfExperience) {
+        if (
+          !self_experience_title?.trim()
+        ) {
+          return res.status(400).json({
+            success: false,
+            message:
+              "Self experience / project title is required",
+          });
+        }
+
+        if (
+          !self_experience_description?.trim()
+        ) {
+          return res.status(400).json({
+            success: false,
+            message:
+              "Self experience description is required",
+          });
+        }
+
+        if (
+          !self_experience_start_date
+        ) {
+          return res.status(400).json({
+            success: false,
+            message:
+              "Self experience start date is required",
+          });
+        }
+
+        if (
+          !self_experience_end_date
+        ) {
+          return res.status(400).json({
+            success: false,
+            message:
+              "Self experience end date is required",
+          });
+        }
+
+        if (
+          self_experience_end_date <
+          self_experience_start_date
+        ) {
+          return res.status(400).json({
+            success: false,
+            message:
+              "Self experience end date cannot be before start date",
+          });
+        }
+
+        const proofSelected =
+          self_experience_proof_available ===
+            true ||
+          self_experience_proof_available ===
+            false ||
+          self_experience_proof_available ===
+            "true" ||
+          self_experience_proof_available ===
+            "false";
+
+        if (!proofSelected) {
+          return res.status(400).json({
+            success: false,
+            message:
+              "Please select whether self experience proof is available",
+          });
+        }
+      }
+
+      // ==================================================
+      // DECLARATION
+      // ==================================================
+
+      const declarationAccepted =
+        information_declaration_accepted ===
+          true ||
+        information_declaration_accepted ===
+          "true";
+
+      if (
+        !declarationAccepted
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "You must accept the declaration",
+        });
+      }
+
+      // ==================================================
       // CHECK EXISTING PROFILE
-      // --------------------------------------------------
+      // ==================================================
 
       const {
         data: existingProfile,
         error: existingError,
       } = await supabaseAdmin
-        .from("candidate_profiles")
+        .from(
+          "candidate_profiles"
+        )
         .select("id")
-        .eq("user_id", userId)
+        .eq(
+          "user_id",
+          userId
+        )
         .maybeSingle();
 
       if (existingError) {
@@ -2018,147 +2522,178 @@ app.post(
 
         return res.status(500).json({
           success: false,
-          message: "Failed to check candidate profile",
+          message:
+            "Failed to check candidate profile",
         });
       }
 
       if (existingProfile) {
         return res.status(409).json({
           success: false,
-          message: "Candidate profile already exists",
+          message:
+            "Candidate profile already exists",
         });
       }
 
-      // --------------------------------------------------
-      // CREATE PROFILE
-      // --------------------------------------------------
+      // ==================================================
+      // CREATE
+      //
+      // Admin/system fields:
+      // aadhaar_verified = false
+      // education_verified = false
+      // status = pending
+      // ==================================================
 
-      const { data, error } = await supabaseAdmin
-        .from("candidate_profiles")
-        .insert({
-          user_id: userId,
+      const { data, error } =
+        await supabaseAdmin
+          .from(
+            "candidate_profiles"
+          )
+          .insert({
+            user_id: userId,
 
-          full_name: full_name.trim(),
-          date_of_birth: date_of_birth || null,
-          gender: gender || null,
+            full_name:
+              fullName,
 
-          phone_number: phone_number.trim(),
-          alternative_phone_number:
-            alternative_phone_number?.trim() || null,
+            date_of_birth:
+              date_of_birth,
 
-          email: email.trim().toLowerCase(),
-          alternative_email:
-            alternative_email?.trim().toLowerCase() || null,
+            gender:
+              gender,
 
-          address: address?.trim() || null,
-          city: city?.trim() || null,
-          state: state?.trim() || null,
-          pincode: pincode?.trim() || null,
+            phone_number:
+              phone,
 
-          // New candidates are not verified automatically.
-          aadhaar_verified: false,
-          aadhaar_last_four:
-            aadhaar_last_four.trim(),
+            alternative_phone_number:
+              alternativePhone,
 
-          education_verified: false,
-          highest_qualification:
-            highest_qualification.trim(),
+            email:
+              primaryEmail,
 
-          qualification_name:
-            qualification_name?.trim() || null,
+            alternative_email:
+              alternativeEmail,
 
-          specialization:
-            specialization?.trim() || null,
+            address:
+              address.trim(),
 
-          university_or_board:
-            university_or_board?.trim() || null,
+            city:
+              cityValue,
 
-          passing_year:
-            passing_year !== null &&
-            passing_year !== undefined &&
-            passing_year !== ""
-              ? Number(passing_year)
-              : null,
+            state:
+              stateValue,
 
-          percentage:
-            percentage !== null &&
-            percentage !== undefined &&
-            percentage !== ""
-              ? Number(percentage)
-              : null,
+            pincode:
+              pincodeValue,
 
-          has_experience: experienced,
+            aadhaar_verified:
+              false,
 
-          experience_type:
-            finalExperienceType,
+            aadhaar_last_four:
+              aadhaarLastFour,
 
-          total_experience_months:
-            experienced &&
-            total_experience_months !== null &&
-            total_experience_months !== undefined &&
-            total_experience_months !== ""
-              ? Number(total_experience_months)
-              : 0,
+            education_verified:
+              false,
 
-          company_name:
-            experienced
-              ? company_name?.trim() || null
-              : null,
+            highest_qualification:
+              highestQualification,
 
-          job_title:
-            experienced
-              ? job_title?.trim() || null
-              : null,
+            qualification_name:
+              qualification_name.trim(),
 
-          experience_start_date:
-            experienced
-              ? experience_start_date || null
-              : null,
+            specialization:
+              specialization.trim(),
 
-          experience_end_date:
-            experienced
-              ? experience_end_date || null
-              : null,
+            university_or_board:
+              university_or_board.trim(),
 
-          experience_description:
-            experienced
-              ? experience_description?.trim() || null
-              : null,
+            passing_year:
+              passingYearNumber,
 
-          self_experience_title:
-            experienced
-              ? self_experience_title?.trim() || null
-              : null,
+            percentage:
+              percentageNumber,
 
-          self_experience_description:
-            experienced
-              ? self_experience_description?.trim() || null
-              : null,
+            has_experience:
+              experienced,
 
-          self_experience_start_date:
-            experienced
-              ? self_experience_start_date || null
-              : null,
+            experience_type:
+              finalExperienceType,
 
-          self_experience_end_date:
-            experienced
-              ? self_experience_end_date || null
-              : null,
+            total_experience_months:
+              showsFormalExperience
+                ? Number(
+                    total_experience_months
+                  )
+                : 0,
 
-          self_experience_proof_available:
-            experienced &&
-            (
-              self_experience_proof_available === true ||
-              self_experience_proof_available === "true"
-            ),
+            company_name:
+              showsFormalExperience
+                ? company_name.trim()
+                : null,
 
-          preferred_job_role:
-            preferred_job_role?.trim() || null,
+            job_title:
+              showsFormalExperience
+                ? job_title.trim()
+                : null,
 
-          status: "pending",
-        })
-        .select("*")
-        .single();
+            experience_start_date:
+              showsFormalExperience
+                ? experience_start_date
+                : null,
+
+            experience_end_date:
+              showsFormalExperience
+                ? experience_end_date
+                : null,
+
+            experience_description:
+              showsFormalExperience
+                ? experience_description.trim()
+                : null,
+
+            self_experience_title:
+              showsSelfExperience
+                ? self_experience_title.trim()
+                : null,
+
+            self_experience_description:
+              showsSelfExperience
+                ? self_experience_description.trim()
+                : null,
+
+            self_experience_start_date:
+              showsSelfExperience
+                ? self_experience_start_date
+                : null,
+
+            self_experience_end_date:
+              showsSelfExperience
+                ? self_experience_end_date
+                : null,
+
+            self_experience_proof_available:
+              showsSelfExperience
+                ? (
+                    self_experience_proof_available ===
+                      true ||
+                    self_experience_proof_available ===
+                      "true"
+                  )
+                : false,
+
+            preferred_job_role:
+              preferredRole,
+
+            information_declaration_accepted:
+              true,
+
+            declaration_accepted_at:
+              new Date().toISOString(),
+
+            status:
+              "pending",
+          })
+          .select("*")
+          .single();
 
       if (error) {
         console.error(
@@ -2166,17 +2701,32 @@ app.post(
           error
         );
 
+        if (
+          error.code ===
+          "23505"
+        ) {
+          return res.status(409).json({
+            success: false,
+            message:
+              "Candidate profile already exists",
+          });
+        }
+
         return res.status(500).json({
           success: false,
-          message: error.message,
+          message:
+            error.message,
         });
       }
 
       return res.status(201).json({
         success: true,
+
         message:
           "Candidate profile created successfully",
-        profile: data,
+
+        profile:
+          data,
       });
 
     } catch (error) {
@@ -2195,222 +2745,1012 @@ app.post(
   }
 );
 
-
 // ======================================================
 // GET OWN CANDIDATE PROFILE
+// GET /api/candidate/profile
 // ======================================================
 
-app.get("/api/candidate/profile", async (req, res) => {
-  try {
-    const authHeader = req.headers.authorization;
+app.get(
+  "/api/candidate/profile",
+  requireAuth,
+  async (req, res) => {
+    try {
+      const userId =
+        req.user.id;
 
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
-      return res.status(401).json({
-        success: false,
-        message: "Authorization token required"
+      const {
+        data,
+        error,
+      } = await supabaseAdmin
+        .from(
+          "candidate_profiles"
+        )
+        .select("*")
+        .eq(
+          "user_id",
+          userId
+        )
+        .maybeSingle();
+
+      if (error) {
+        console.error(
+          "Get candidate profile error:",
+          error
+        );
+
+        return res.status(500).json({
+          success: false,
+          message:
+            error.message,
+        });
+      }
+
+      if (!data) {
+        return res.status(404).json({
+          success: false,
+          message:
+            "Candidate profile not found",
+        });
+      }
+
+      return res.status(200).json({
+        success: true,
+        profile: data,
       });
-    }
 
-    const token = authHeader.split(" ")[1];
-
-    const {
-      data: { user },
-      error: userError
-    } = await supabase.auth.getUser(token);
-
-    if (userError || !user) {
-      return res.status(401).json({
-        success: false,
-        message: "Unauthorized"
-      });
-    }
-
-
-    const { data, error } = await supabase
-      .from("candidate_profiles")
-      .select("*")
-      .eq("user_id", user.id)
-      .maybeSingle();
-
-
-    if (error) {
-      console.error("Get candidate profile error:", error);
+    } catch (error) {
+      console.error(
+        "Candidate profile GET error:",
+        error
+      );
 
       return res.status(500).json({
         success: false,
-        message: error.message
+        message:
+          "Internal server error",
       });
     }
-
-
-    if (!data) {
-      return res.status(404).json({
-        success: false,
-        message: "Candidate profile not found"
-      });
-    }
-
-
-    return res.status(200).json({
-      success: true,
-      profile: data
-    });
-
-  } catch (error) {
-    console.error("Candidate profile GET error:", error);
-
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error"
-    });
   }
-});
-
+);
 
 // ======================================================
 // UPDATE OWN CANDIDATE PROFILE
+// PUT /api/candidate/profile
 // ======================================================
 
-app.put("/api/candidate/profile", async (req, res) => {
-  try {
-    const authHeader = req.headers.authorization;
+app.put(
+  "/api/candidate/profile",
+  requireAuth,
+  async (req, res) => {
+    try {
+      const userId =
+        req.user.id;
 
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
-      return res.status(401).json({
-        success: false,
-        message: "Authorization token required"
-      });
-    }
+      // ==================================================
+      // ONLY USER-EDITABLE FIELDS
+      //
+      // DO NOT allow:
+      // aadhaar_verified
+      // education_verified
+      // status
+      // user_id
+      // id
+      // created_at
+      // updated_at
+      // declaration timestamp
+      // ==================================================
 
-    const token = authHeader.split(" ")[1];
+      const allowedFields = [
+        "full_name",
+        "date_of_birth",
+        "gender",
 
-    const {
-      data: { user },
-      error: userError
-    } = await supabase.auth.getUser(token);
+        "phone_number",
+        "alternative_phone_number",
 
-    if (userError || !user) {
-      return res.status(401).json({
-        success: false,
-        message: "Unauthorized"
-      });
-    }
+        "email",
+        "alternative_email",
 
+        "address",
+        "city",
+        "state",
+        "pincode",
 
-    // --------------------------------------------------
-    // ONLY ALLOW TABLE COLUMNS
-    // --------------------------------------------------
+        "aadhaar_last_four",
 
-    const allowedFields = [
-      "full_name",
-      "date_of_birth",
-      "gender",
+        "highest_qualification",
+        "qualification_name",
+        "specialization",
+        "university_or_board",
+        "passing_year",
+        "percentage",
 
-      "phone_number",
-      "alternative_phone_number",
+        "has_experience",
+        "experience_type",
+        "total_experience_months",
 
-      "email",
-      "alternative_email",
+        "company_name",
+        "job_title",
+        "experience_start_date",
+        "experience_end_date",
+        "experience_description",
 
-      "address",
-      "city",
-      "state",
-      "pincode",
+        "self_experience_title",
+        "self_experience_description",
+        "self_experience_start_date",
+        "self_experience_end_date",
+        "self_experience_proof_available",
 
-      "aadhaar_verified",
-      "aadhaar_last_four",
+        "preferred_job_role",
 
-      "education_verified",
-      "highest_qualification",
-      "qualification_name",
-      "specialization",
-      "university_or_board",
-      "passing_year",
-      "percentage",
+        "information_declaration_accepted",
+      ];
 
-      "has_experience",
-      "experience_type",
-      "total_experience_months",
+      const incoming = {};
 
-      "company_name",
-      "job_title",
-      "experience_start_date",
-      "experience_end_date",
-      "experience_description",
-
-      "self_experience_title",
-      "self_experience_description",
-      "self_experience_start_date",
-      "self_experience_end_date",
-      "self_experience_proof_available",
-
-      "preferred_job_role",
-
-      "information_declaration_accepted",
-      "declaration_accepted_at",
-
-      "status"
-    ];
-
-
-    const updateData = {};
-
-    for (const field of allowedFields) {
-      if (req.body[field] !== undefined) {
-        updateData[field] = req.body[field];
+      for (
+        const field of allowedFields
+      ) {
+        if (
+          req.body[field] !==
+          undefined
+        ) {
+          incoming[field] =
+            req.body[field];
+        }
       }
-    }
 
+      if (
+        Object.keys(incoming)
+          .length === 0
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "No fields provided for update",
+        });
+      }
 
-    // Always update timestamp
-    updateData.updated_at = new Date().toISOString();
+      // ==================================================
+      // FETCH EXISTING PROFILE
+      // ==================================================
 
+      const {
+        data: existingProfile,
+        error: profileError,
+      } = await supabaseAdmin
+        .from(
+          "candidate_profiles"
+        )
+        .select("*")
+        .eq(
+          "user_id",
+          userId
+        )
+        .maybeSingle();
 
-    if (Object.keys(updateData).length === 1) {
-      return res.status(400).json({
-        success: false,
-        message: "No fields provided for update"
+      if (profileError) {
+        console.error(
+          "Fetch candidate before update error:",
+          profileError
+        );
+
+        return res.status(500).json({
+          success: false,
+          message:
+            profileError.message,
+        });
+      }
+
+      if (!existingProfile) {
+        return res.status(404).json({
+          success: false,
+          message:
+            "Candidate profile not found",
+        });
+      }
+
+      // ==================================================
+      // MERGE OLD + NEW VALUES
+      // This lets PUT validate the complete final profile.
+      // ==================================================
+
+      const merged = {
+        ...existingProfile,
+        ...incoming,
+      };
+
+      // ==================================================
+      // BASIC VALIDATION
+      // ==================================================
+
+      const fullName =
+        String(
+          merged.full_name ||
+            ""
+        ).trim();
+
+      const phone =
+        String(
+          merged.phone_number ||
+            ""
+        ).trim();
+
+      const alternativePhone =
+        String(
+          merged
+            .alternative_phone_number ||
+            ""
+        ).trim();
+
+      const primaryEmail =
+        String(
+          merged.email ||
+            ""
+        )
+          .trim()
+          .toLowerCase();
+
+      const alternativeEmail =
+        String(
+          merged
+            .alternative_email ||
+            ""
+        )
+          .trim()
+          .toLowerCase();
+
+      const aadhaarLastFour =
+        String(
+          merged.aadhaar_last_four ||
+            ""
+        ).trim();
+
+      const city =
+        String(
+          merged.city ||
+            ""
+        ).trim();
+
+      const state =
+        String(
+          merged.state ||
+            ""
+        ).trim();
+
+      const pincode =
+        String(
+          merged.pincode ||
+            ""
+        ).trim();
+
+      const highestQualification =
+        String(
+          merged
+            .highest_qualification ||
+            ""
+        ).trim();
+
+      const qualificationName =
+        String(
+          merged
+            .qualification_name ||
+            ""
+        ).trim();
+
+      const specialization =
+        String(
+          merged.specialization ||
+            ""
+        ).trim();
+
+      const university =
+        String(
+          merged
+            .university_or_board ||
+            ""
+        ).trim();
+
+      const preferredRole =
+        String(
+          merged.preferred_job_role ||
+            ""
+        ).trim();
+
+      if (!fullName) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Full name is required",
+        });
+      }
+
+      if (
+        !merged.date_of_birth
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Date of birth is required",
+        });
+      }
+
+      if (!merged.gender) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Gender is required",
+        });
+      }
+
+      if (
+        !/^\d{10}$/.test(
+          phone
+        )
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Phone number must contain exactly 10 digits",
+        });
+      }
+
+      if (
+        !/^\d{10}$/.test(
+          alternativePhone
+        )
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Alternative phone number must contain exactly 10 digits",
+        });
+      }
+
+      if (
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(
+          primaryEmail
+        )
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Invalid email address",
+        });
+      }
+
+      if (
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(
+          alternativeEmail
+        )
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Invalid alternative email address",
+        });
+      }
+
+      if (
+        primaryEmail ===
+        alternativeEmail
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Alternative email must be different from primary email",
+        });
+      }
+
+      if (
+        !String(
+          merged.address || ""
+        ).trim()
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Address is required",
+        });
+      }
+
+      if (!city) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "City / District is required",
+        });
+      }
+
+      if (!state) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "State is required",
+        });
+      }
+
+      if (
+        !/^\d{6}$/.test(
+          pincode
+        )
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "PIN Code must contain exactly 6 digits",
+        });
+      }
+
+      if (
+        !/^\d{4}$/.test(
+          aadhaarLastFour
+        )
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Aadhaar last four digits must contain exactly 4 digits",
+        });
+      }
+
+      if (!highestQualification) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Highest qualification is required",
+        });
+      }
+
+      if (!qualificationName) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Qualification name is required",
+        });
+      }
+
+      if (!specialization) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Specialization is required",
+        });
+      }
+
+      if (!university) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "University / Board is required",
+        });
+      }
+
+      // ==================================================
+      // EDUCATION NUMBERS
+      // ==================================================
+
+      const passingYear =
+        Number(
+          merged.passing_year
+        );
+
+      const percentage =
+        Number(
+          merged.percentage
+        );
+
+      const currentYear =
+        new Date().getFullYear();
+
+      if (
+        !Number.isInteger(
+          passingYear
+        ) ||
+        passingYear < 1950 ||
+        passingYear >
+          currentYear
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            `Passing year must be between 1950 and ${currentYear}`,
+        });
+      }
+
+      if (
+        !Number.isFinite(
+          percentage
+        ) ||
+        percentage < 0 ||
+        percentage > 100
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Percentage / CGPA must be between 0 and 100",
+        });
+      }
+
+      // ==================================================
+      // EXPERIENCE
+      // ==================================================
+
+      const allowedExperienceTypes = [
+        "none",
+        "formal",
+        "self_experience",
+        "both",
+      ];
+
+      let finalExperienceType =
+        String(
+          merged.experience_type ||
+            ""
+        ).trim();
+
+      if (
+        !allowedExperienceTypes.includes(
+          finalExperienceType
+        )
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Invalid experience type",
+        });
+      }
+
+      const experienced =
+        finalExperienceType !==
+        "none";
+
+      const showsFormalExperience =
+        finalExperienceType ===
+          "formal" ||
+        finalExperienceType ===
+          "both";
+
+      const showsSelfExperience =
+        finalExperienceType ===
+          "self_experience" ||
+        finalExperienceType ===
+          "both";
+
+      if (showsFormalExperience) {
+        if (
+          !String(
+            merged.company_name ||
+              ""
+          ).trim()
+        ) {
+          return res.status(400).json({
+            success: false,
+            message:
+              "Company name is required for formal experience",
+          });
+        }
+
+        if (
+          !String(
+            merged.job_title ||
+              ""
+          ).trim()
+        ) {
+          return res.status(400).json({
+            success: false,
+            message:
+              "Job title is required for formal experience",
+          });
+        }
+
+        const months =
+          Number(
+            merged
+              .total_experience_months
+          );
+
+        if (
+          !Number.isInteger(
+            months
+          ) ||
+          months < 1
+        ) {
+          return res.status(400).json({
+            success: false,
+            message:
+              "Total experience must be at least 1 month",
+          });
+        }
+
+        if (
+          !merged
+            .experience_start_date
+        ) {
+          return res.status(400).json({
+            success: false,
+            message:
+              "Employment start date is required",
+          });
+        }
+
+        if (
+          !merged
+            .experience_end_date
+        ) {
+          return res.status(400).json({
+            success: false,
+            message:
+              "Employment end date is required",
+          });
+        }
+
+        if (
+          merged
+            .experience_end_date <
+          merged
+            .experience_start_date
+        ) {
+          return res.status(400).json({
+            success: false,
+            message:
+              "Employment end date cannot be before start date",
+          });
+        }
+
+        if (
+          !String(
+            merged
+              .experience_description ||
+              ""
+          ).trim()
+        ) {
+          return res.status(400).json({
+            success: false,
+            message:
+              "Employment description is required",
+          });
+        }
+      }
+
+      if (showsSelfExperience) {
+        if (
+          !String(
+            merged
+              .self_experience_title ||
+              ""
+          ).trim()
+        ) {
+          return res.status(400).json({
+            success: false,
+            message:
+              "Self experience / project title is required",
+          });
+        }
+
+        if (
+          !String(
+            merged
+              .self_experience_description ||
+              ""
+          ).trim()
+        ) {
+          return res.status(400).json({
+            success: false,
+            message:
+              "Self experience description is required",
+          });
+        }
+
+        if (
+          !merged
+            .self_experience_start_date
+        ) {
+          return res.status(400).json({
+            success: false,
+            message:
+              "Self experience start date is required",
+          });
+        }
+
+        if (
+          !merged
+            .self_experience_end_date
+        ) {
+          return res.status(400).json({
+            success: false,
+            message:
+              "Self experience end date is required",
+          });
+        }
+
+        if (
+          merged
+            .self_experience_end_date <
+          merged
+            .self_experience_start_date
+        ) {
+          return res.status(400).json({
+            success: false,
+            message:
+              "Self experience end date cannot be before start date",
+          });
+        }
+
+        const proofSelected =
+          merged
+            .self_experience_proof_available ===
+            true ||
+          merged
+            .self_experience_proof_available ===
+            false ||
+          merged
+            .self_experience_proof_available ===
+            "true" ||
+          merged
+            .self_experience_proof_available ===
+            "false";
+
+        if (!proofSelected) {
+          return res.status(400).json({
+            success: false,
+            message:
+              "Please select whether self experience proof is available",
+          });
+        }
+      }
+
+      // ==================================================
+      // DECLARATION
+      // ==================================================
+
+      const declarationAccepted =
+        merged
+          .information_declaration_accepted ===
+          true ||
+        merged
+          .information_declaration_accepted ===
+          "true";
+
+      if (
+        !declarationAccepted
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "You must accept the declaration",
+        });
+      }
+
+      // ==================================================
+      // BUILD CLEAN UPDATE
+      // ==================================================
+
+      const updateData = {
+        full_name:
+          fullName,
+
+        date_of_birth:
+          merged.date_of_birth,
+
+        gender:
+          merged.gender,
+
+        phone_number:
+          phone,
+
+        alternative_phone_number:
+          alternativePhone,
+
+        email:
+          primaryEmail,
+
+        alternative_email:
+          alternativeEmail,
+
+        address:
+          String(
+            merged.address
+          ).trim(),
+
+        city,
+
+        state,
+
+        pincode,
+
+        aadhaar_last_four:
+          aadhaarLastFour,
+
+        highest_qualification:
+          highestQualification,
+
+        qualification_name:
+          qualificationName,
+
+        specialization,
+
+        university_or_board:
+          university,
+
+        passing_year:
+          passingYear,
+
+        percentage:
+          percentage,
+
+        has_experience:
+          experienced,
+
+        experience_type:
+          finalExperienceType,
+
+        total_experience_months:
+          showsFormalExperience
+            ? Number(
+                merged
+                  .total_experience_months
+              )
+            : 0,
+
+        company_name:
+          showsFormalExperience
+            ? String(
+                merged.company_name
+              ).trim()
+            : null,
+
+        job_title:
+          showsFormalExperience
+            ? String(
+                merged.job_title
+              ).trim()
+            : null,
+
+        experience_start_date:
+          showsFormalExperience
+            ? merged
+                .experience_start_date
+            : null,
+
+        experience_end_date:
+          showsFormalExperience
+            ? merged
+                .experience_end_date
+            : null,
+
+        experience_description:
+          showsFormalExperience
+            ? String(
+                merged
+                  .experience_description
+              ).trim()
+            : null,
+
+        self_experience_title:
+          showsSelfExperience
+            ? String(
+                merged
+                  .self_experience_title
+              ).trim()
+            : null,
+
+        self_experience_description:
+          showsSelfExperience
+            ? String(
+                merged
+                  .self_experience_description
+              ).trim()
+            : null,
+
+        self_experience_start_date:
+          showsSelfExperience
+            ? merged
+                .self_experience_start_date
+            : null,
+
+        self_experience_end_date:
+          showsSelfExperience
+            ? merged
+                .self_experience_end_date
+            : null,
+
+        self_experience_proof_available:
+          showsSelfExperience
+            ? (
+                merged
+                  .self_experience_proof_available ===
+                  true ||
+                merged
+                  .self_experience_proof_available ===
+                  "true"
+              )
+            : false,
+
+        preferred_job_role:
+          preferredRole,
+
+        information_declaration_accepted:
+          true,
+
+        // Server controls this.
+        declaration_accepted_at:
+          existingProfile
+            .information_declaration_accepted
+            ? existingProfile.declaration_accepted_at ||
+              new Date().toISOString()
+            : new Date().toISOString(),
+
+        updated_at:
+          new Date().toISOString(),
+      };
+
+      // ==================================================
+      // UPDATE
+      // ==================================================
+
+      const {
+        data,
+        error,
+      } = await supabaseAdmin
+        .from(
+          "candidate_profiles"
+        )
+        .update(updateData)
+        .eq(
+          "user_id",
+          userId
+        )
+        .select("*")
+        .single();
+
+      if (error) {
+        console.error(
+          "Update candidate profile error:",
+          error
+        );
+
+        if (
+          error.code ===
+          "23505"
+        ) {
+          return res.status(409).json({
+            success: false,
+            message:
+              "Email or phone number is already registered",
+          });
+        }
+
+        return res.status(500).json({
+          success: false,
+          message:
+            error.message,
+        });
+      }
+
+      return res.status(200).json({
+        success: true,
+        message:
+          "Candidate profile updated successfully",
+        profile:
+          data,
       });
-    }
 
-
-    // --------------------------------------------------
-    // UPDATE
-    // --------------------------------------------------
-
-    const { data, error } = await supabase
-      .from("candidate_profiles")
-      .update(updateData)
-      .eq("user_id", user.id)
-      .select()
-      .single();
-
-
-    if (error) {
-      console.error("Update candidate profile error:", error);
+    } catch (error) {
+      console.error(
+        "❌ Candidate profile PUT error:",
+        error
+      );
 
       return res.status(500).json({
         success: false,
-        message: error.message
+        message:
+          error?.message ||
+          "Internal server error",
       });
     }
-
-
-    return res.status(200).json({
-      success: true,
-      message: "Candidate profile updated successfully",
-      profile: data
-    });
-
-  } catch (error) {
-    console.error("Candidate profile PUT error:", error);
-
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error"
-    });
   }
-});
+);
 app.patch(
   "/api/admin/candidates/:candidateId/verify",
   requireAuth,
