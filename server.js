@@ -4658,6 +4658,27 @@ app.patch(
   }
 );
 
+// ======================================================
+// RECRUITMENT DRIVES
+// ======================================================
+// Recruiter permissions:
+//
+// POST /api/recruiter/drives
+//   -> CREATE ONLY
+//
+// GET /api/recruiter/drives
+//   -> VIEW ALL OWN DRIVES
+//
+// GET /api/recruiter/drives/:id
+//   -> VIEW ONE OWN DRIVE
+//
+// There is NO PATCH endpoint.
+// There is NO DELETE endpoint.
+//
+// Once a drive is created, the recruiter cannot
+// edit, update, or delete it.
+// ======================================================
+
 
 
 // ======================================================
@@ -4686,12 +4707,10 @@ app.post(
         salary_type,
         work_mode,
         job_location,
-        status,
       } = req.body;
 
-
       // --------------------------------------------------
-      // REQUIRED
+      // REQUIRED FIELDS
       // --------------------------------------------------
 
       if (!title?.trim()) {
@@ -4704,19 +4723,167 @@ app.post(
       if (!recruitment_type?.trim()) {
         return res.status(400).json({
           success: false,
-          message:
-            "Recruitment type is required",
+          message: "Recruitment type is required",
         });
       }
 
       if (!job_role?.trim()) {
         return res.status(400).json({
           success: false,
-          message:
-            "Job role is required",
+          message: "Job role is required",
         });
       }
 
+      if (!job_description?.trim()) {
+        return res.status(400).json({
+          success: false,
+          message: "Job description is required",
+        });
+      }
+
+      if (!required_qualification?.trim()) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Required qualification is required",
+        });
+      }
+
+      if (!required_specialization?.trim()) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Required specialization is required",
+        });
+      }
+
+      if (!required_experience?.trim()) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Required experience is required",
+        });
+      }
+
+      if (!work_mode?.trim()) {
+        return res.status(400).json({
+          success: false,
+          message: "Work mode is required",
+        });
+      }
+
+      if (!job_location?.trim()) {
+        return res.status(400).json({
+          success: false,
+          message: "Job location is required",
+        });
+      }
+
+      if (!salary_type?.trim()) {
+        return res.status(400).json({
+          success: false,
+          message: "Salary type is required",
+        });
+      }
+
+      // --------------------------------------------------
+      // OPENINGS
+      // --------------------------------------------------
+
+      if (
+        openings === undefined ||
+        openings === null ||
+        openings === ""
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Openings is required",
+        });
+      }
+
+      const finalOpenings = Number(openings);
+
+      if (
+        !Number.isInteger(finalOpenings) ||
+        finalOpenings < 1
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Openings must be a positive whole number",
+        });
+      }
+
+      // --------------------------------------------------
+      // SALARY
+      // --------------------------------------------------
+
+      if (
+        salary_min === undefined ||
+        salary_min === null ||
+        salary_min === ""
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Minimum salary is required",
+        });
+      }
+
+      if (
+        salary_max === undefined ||
+        salary_max === null ||
+        salary_max === ""
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Maximum salary is required",
+        });
+      }
+
+      const finalSalaryMin =
+        Number(salary_min);
+
+      const finalSalaryMax =
+        Number(salary_max);
+
+      if (
+        !Number.isFinite(
+          finalSalaryMin
+        ) ||
+        finalSalaryMin < 0
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Minimum salary must be a valid non-negative number",
+        });
+      }
+
+      if (
+        !Number.isFinite(
+          finalSalaryMax
+        ) ||
+        finalSalaryMax < 0
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Maximum salary must be a valid non-negative number",
+        });
+      }
+
+      if (
+        finalSalaryMin >
+        finalSalaryMax
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Minimum salary cannot be greater than maximum salary",
+        });
+      }
 
       // --------------------------------------------------
       // FIND RECRUITER
@@ -4728,9 +4895,12 @@ app.post(
       } = await supabaseAdmin
         .from("recruiter_profiles")
         .select(
-          "id, company_verified, status"
+          "id, company_name, company_verified, status"
         )
-        .eq("user_id", userId)
+        .eq(
+          "user_id",
+          userId
+        )
         .maybeSingle();
 
       if (recruiterError) {
@@ -4754,13 +4924,13 @@ app.post(
         });
       }
 
-
       // --------------------------------------------------
       // COMPANY MUST BE VERIFIED
       // --------------------------------------------------
 
       if (
-        recruiter.company_verified !== true
+        recruiter.company_verified !==
+        true
       ) {
         return res.status(403).json({
           success: false,
@@ -4769,85 +4939,15 @@ app.post(
         });
       }
 
-
-      // --------------------------------------------------
-      // VALIDATE OPENINGS
-      // --------------------------------------------------
-
-      const finalOpenings =
-        openings === undefined ||
-        openings === null ||
-        openings === ""
-          ? 1
-          : Number(openings);
-
-      if (
-        !Number.isInteger(finalOpenings) ||
-        finalOpenings < 1
-      ) {
-        return res.status(400).json({
-          success: false,
-          message:
-            "Openings must be a positive whole number",
-        });
-      }
-
-
-      // --------------------------------------------------
-      // VALIDATE SALARY
-      // --------------------------------------------------
-
-      const finalSalaryMin =
-        salary_min === undefined ||
-        salary_min === null ||
-        salary_min === ""
-          ? null
-          : Number(salary_min);
-
-      const finalSalaryMax =
-        salary_max === undefined ||
-        salary_max === null ||
-        salary_max === ""
-          ? null
-          : Number(salary_max);
-
-      if (
-        finalSalaryMin !== null &&
-        !Number.isFinite(finalSalaryMin)
-      ) {
-        return res.status(400).json({
-          success: false,
-          message:
-            "Invalid minimum salary",
-        });
-      }
-
-      if (
-        finalSalaryMax !== null &&
-        !Number.isFinite(finalSalaryMax)
-      ) {
-        return res.status(400).json({
-          success: false,
-          message:
-            "Invalid maximum salary",
-        });
-      }
-
-      if (
-        finalSalaryMin !== null &&
-        finalSalaryMax !== null &&
-        finalSalaryMin > finalSalaryMax
-      ) {
-        return res.status(400).json({
-          success: false,
-          message:
-            "Minimum salary cannot be greater than maximum salary",
-        });
-      }
-
-
       // --------------------------------------------------
       // CREATE DRIVE
+      // --------------------------------------------------
+      //
+      // IMPORTANT:
+      // status is ALWAYS active.
+      //
+      // The recruiter cannot submit draft.
+      // The recruiter cannot choose the status.
       // --------------------------------------------------
 
       const {
@@ -4869,19 +4969,16 @@ app.post(
             job_role.trim(),
 
           job_description:
-            job_description?.trim() || null,
+            job_description.trim(),
 
           required_qualification:
-            required_qualification?.trim() ||
-            null,
+            required_qualification.trim(),
 
           required_specialization:
-            required_specialization?.trim() ||
-            null,
+            required_specialization.trim(),
 
           required_experience:
-            required_experience?.trim() ||
-            null,
+            required_experience.trim(),
 
           openings:
             finalOpenings,
@@ -4893,27 +4990,29 @@ app.post(
             finalSalaryMax,
 
           salary_type:
-            salary_type?.trim() || null,
+            salary_type.trim(),
 
           work_mode:
-            work_mode?.trim() || null,
+            work_mode.trim(),
 
           job_location:
-            job_location?.trim() || null,
+            job_location.trim(),
 
-          status:
-            status?.trim() || "draft",
+          // --------------------------------------------
+          // PLATFORM CONTROLLED
+          // --------------------------------------------
+          status: "active",
         })
         .select("*")
         .single();
 
       if (error) {
         console.error(
-          "❌ Create recruitment drive error:",
+          "Create recruitment drive error:",
           error
         );
 
-        return res.status(400).json({
+        return res.status(500).json({
           success: false,
           message:
             error.message ||
@@ -4930,7 +5029,7 @@ app.post(
 
     } catch (error) {
       console.error(
-        "❌ POST /api/recruiter/drives:",
+        "POST /api/recruiter/drives error:",
         error
       );
 
@@ -4958,16 +5057,30 @@ app.get(
     try {
       const userId = req.user.id;
 
+      // --------------------------------------------------
+      // FIND RECRUITER
+      // --------------------------------------------------
+
       const {
         data: recruiter,
         error: recruiterError,
       } = await supabaseAdmin
         .from("recruiter_profiles")
-        .select("id, company_verified")
-        .eq("user_id", userId)
+        .select(
+          "id, company_name, company_verified, status"
+        )
+        .eq(
+          "user_id",
+          userId
+        )
         .maybeSingle();
 
       if (recruiterError) {
+        console.error(
+          "Recruiter lookup error:",
+          recruiterError
+        );
+
         return res.status(500).json({
           success: false,
           message:
@@ -4983,6 +5096,24 @@ app.get(
         });
       }
 
+      // --------------------------------------------------
+      // COMPANY MUST BE VERIFIED
+      // --------------------------------------------------
+
+      if (
+        recruiter.company_verified !==
+        true
+      ) {
+        return res.status(403).json({
+          success: false,
+          message:
+            "Recruitment Drive access is locked until your company is verified",
+        });
+      }
+
+      // --------------------------------------------------
+      // GET OWN DRIVES ONLY
+      // --------------------------------------------------
 
       const {
         data,
@@ -5003,11 +5134,11 @@ app.get(
 
       if (error) {
         console.error(
-          "❌ Get recruitment drives error:",
+          "Get recruitment drives error:",
           error
         );
 
-        return res.status(400).json({
+        return res.status(500).json({
           success: false,
           message:
             error.message ||
@@ -5017,12 +5148,23 @@ app.get(
 
       return res.status(200).json({
         success: true,
+
+        company: {
+          id: recruiter.id,
+          company_name:
+            recruiter.company_name,
+          company_verified:
+            recruiter.company_verified,
+          status:
+            recruiter.status,
+        },
+
         drives: data || [],
       });
 
     } catch (error) {
       console.error(
-        "❌ GET /api/recruiter/drives:",
+        "GET /api/recruiter/drives error:",
         error
       );
 
@@ -5051,7 +5193,6 @@ app.get(
       const userId = req.user.id;
       const driveId = req.params.id;
 
-
       if (!driveId) {
         return res.status(400).json({
           success: false,
@@ -5059,7 +5200,6 @@ app.get(
             "Drive ID is required",
         });
       }
-
 
       // --------------------------------------------------
       // FIND RECRUITER
@@ -5070,11 +5210,21 @@ app.get(
         error: recruiterError,
       } = await supabaseAdmin
         .from("recruiter_profiles")
-        .select("id")
-        .eq("user_id", userId)
+        .select(
+          "id, company_name, company_verified, status"
+        )
+        .eq(
+          "user_id",
+          userId
+        )
         .maybeSingle();
 
       if (recruiterError) {
+        console.error(
+          "Recruiter lookup error:",
+          recruiterError
+        );
+
         return res.status(500).json({
           success: false,
           message:
@@ -5090,9 +5240,23 @@ app.get(
         });
       }
 
+      // --------------------------------------------------
+      // COMPANY MUST BE VERIFIED
+      // --------------------------------------------------
+
+      if (
+        recruiter.company_verified !==
+        true
+      ) {
+        return res.status(403).json({
+          success: false,
+          message:
+            "Recruitment Drive access is locked until your company is verified",
+        });
+      }
 
       // --------------------------------------------------
-      // GET DRIVE
+      // GET OWN DRIVE
       // --------------------------------------------------
 
       const {
@@ -5101,7 +5265,10 @@ app.get(
       } = await supabaseAdmin
         .from("recruitment_drives")
         .select("*")
-        .eq("id", driveId)
+        .eq(
+          "id",
+          driveId
+        )
         .eq(
           "recruiter_id",
           recruiter.id
@@ -5110,11 +5277,11 @@ app.get(
 
       if (error) {
         console.error(
-          "Get single drive error:",
+          "Get single recruitment drive error:",
           error
         );
 
-        return res.status(400).json({
+        return res.status(500).json({
           success: false,
           message:
             error.message ||
@@ -5132,12 +5299,31 @@ app.get(
 
       return res.status(200).json({
         success: true,
+
+        company: {
+          id: recruiter.id,
+          company_name:
+            recruiter.company_name,
+          company_verified:
+            recruiter.company_verified,
+          status:
+            recruiter.status,
+        },
+
         drive: data,
+
+        permissions: {
+          can_create: true,
+          can_view: true,
+          can_edit: false,
+          can_update: false,
+          can_delete: false,
+        },
       });
 
     } catch (error) {
       console.error(
-        "❌ GET /api/recruiter/drives/:id:",
+        "GET /api/recruiter/drives/:id error:",
         error
       );
 
@@ -5151,542 +5337,6 @@ app.get(
   }
 );
 
-
-
-// ======================================================
-// UPDATE RECRUITMENT DRIVE
-// PATCH /api/recruiter/drives/:id
-// ======================================================
-
-app.patch(
-  "/api/recruiter/drives/:id",
-  requireAuth,
-  async (req, res) => {
-    try {
-      const userId = req.user.id;
-      const driveId = req.params.id;
-
-
-      const allowedFields = [
-        "title",
-        "recruitment_type",
-        "job_role",
-        "job_description",
-        "required_qualification",
-        "required_specialization",
-        "required_experience",
-        "openings",
-        "salary_min",
-        "salary_max",
-        "salary_type",
-        "work_mode",
-        "job_location",
-        "status",
-      ];
-
-      const updateData = {};
-
-
-      // --------------------------------------------------
-      // FIELDS
-      // --------------------------------------------------
-
-      for (const field of allowedFields) {
-        if (req.body[field] !== undefined) {
-          const value = req.body[field];
-
-          updateData[field] =
-            typeof value === "string"
-              ? value.trim()
-              : value;
-        }
-      }
-
-
-      if (
-        Object.keys(updateData).length === 0
-      ) {
-        return res.status(400).json({
-          success: false,
-          message:
-            "No valid fields provided for update",
-        });
-      }
-
-
-      // --------------------------------------------------
-      // FIND RECRUITER
-      // --------------------------------------------------
-
-      const {
-        data: recruiter,
-        error: recruiterError,
-      } = await supabaseAdmin
-        .from("recruiter_profiles")
-        .select(
-          "id, company_verified"
-        )
-        .eq("user_id", userId)
-        .maybeSingle();
-
-      if (recruiterError) {
-        return res.status(500).json({
-          success: false,
-          message:
-            "Unable to load recruiter profile",
-        });
-      }
-
-      if (!recruiter) {
-        return res.status(404).json({
-          success: false,
-          message:
-            "Recruiter profile not found",
-        });
-      }
-
-
-      // --------------------------------------------------
-      // COMPANY VERIFICATION
-      // --------------------------------------------------
-
-      if (
-        recruiter.company_verified !==
-        true
-      ) {
-        return res.status(403).json({
-          success: false,
-          message:
-            "Recruitment Drive access is locked until your company is verified",
-        });
-      }
-
-
-      // --------------------------------------------------
-      // GET DRIVE
-      // --------------------------------------------------
-
-      const {
-        data: drive,
-        error: driveError,
-      } = await supabaseAdmin
-        .from("recruitment_drives")
-        .select(
-          "id, created_at"
-        )
-        .eq("id", driveId)
-        .eq(
-          "recruiter_id",
-          recruiter.id
-        )
-        .maybeSingle();
-
-      if (driveError) {
-        return res.status(500).json({
-          success: false,
-          message:
-            "Unable to load recruitment drive",
-        });
-      }
-
-      if (!drive) {
-        return res.status(404).json({
-          success: false,
-          message:
-            "Recruitment drive not found",
-        });
-      }
-
-
-      // --------------------------------------------------
-      // 4 MONTH RESTRICTION
-      // --------------------------------------------------
-
-      const createdAt =
-        new Date(
-          drive.created_at
-        );
-
-      const fourMonthsAgo =
-        new Date();
-
-      fourMonthsAgo.setMonth(
-        fourMonthsAgo.getMonth() - 4
-      );
-
-      if (
-        createdAt > fourMonthsAgo
-      ) {
-        return res.status(403).json({
-          success: false,
-          message:
-            "You can update this recruitment drive only after 4 months from its creation",
-        });
-      }
-
-
-      // --------------------------------------------------
-      // VALIDATE NUMERIC FIELDS
-      // --------------------------------------------------
-
-      if (
-        updateData.openings !==
-          undefined
-      ) {
-        const openings =
-          Number(
-            updateData.openings
-          );
-
-        if (
-          !Number.isInteger(
-            openings
-          ) ||
-          openings < 1
-        ) {
-          return res.status(400).json({
-            success: false,
-            message:
-              "Openings must be a positive whole number",
-          });
-        }
-
-        updateData.openings =
-          openings;
-      }
-
-
-      if (
-        updateData.salary_min !==
-          undefined
-      ) {
-        if (
-          updateData.salary_min ===
-            "" ||
-          updateData.salary_min ===
-            null
-        ) {
-          updateData.salary_min =
-            null;
-        } else {
-          const salaryMin =
-            Number(
-              updateData.salary_min
-            );
-
-          if (
-            !Number.isFinite(
-              salaryMin
-            )
-          ) {
-            return res.status(400).json({
-              success: false,
-              message:
-                "Invalid minimum salary",
-            });
-          }
-
-          updateData.salary_min =
-            salaryMin;
-        }
-      }
-
-
-      if (
-        updateData.salary_max !==
-          undefined
-      ) {
-        if (
-          updateData.salary_max ===
-            "" ||
-          updateData.salary_max ===
-            null
-        ) {
-          updateData.salary_max =
-            null;
-        } else {
-          const salaryMax =
-            Number(
-              updateData.salary_max
-            );
-
-          if (
-            !Number.isFinite(
-              salaryMax
-            )
-          ) {
-            return res.status(400).json({
-              success: false,
-              message:
-                "Invalid maximum salary",
-            });
-          }
-
-          updateData.salary_max =
-            salaryMax;
-        }
-      }
-
-
-      if (
-        updateData.salary_min !==
-          undefined &&
-        updateData.salary_max !==
-          undefined &&
-        updateData.salary_min !==
-          null &&
-        updateData.salary_max !==
-          null &&
-        updateData.salary_min >
-          updateData.salary_max
-      ) {
-        return res.status(400).json({
-          success: false,
-          message:
-            "Minimum salary cannot be greater than maximum salary",
-        });
-      }
-
-
-      updateData.updated_at =
-        new Date().toISOString();
-
-
-      // --------------------------------------------------
-      // UPDATE
-      // --------------------------------------------------
-
-      const {
-        data,
-        error,
-      } = await supabaseAdmin
-        .from("recruitment_drives")
-        .update(updateData)
-        .eq("id", driveId)
-        .eq(
-          "recruiter_id",
-          recruiter.id
-        )
-        .select("*")
-        .single();
-
-      if (error) {
-        console.error(
-          "❌ Update recruitment drive error:",
-          error
-        );
-
-        return res.status(400).json({
-          success: false,
-          message:
-            error.message ||
-            "Unable to update recruitment drive",
-        });
-      }
-
-      return res.status(200).json({
-        success: true,
-        message:
-          "Recruitment drive updated successfully",
-        drive: data,
-      });
-
-    } catch (error) {
-      console.error(
-        "❌ PATCH /api/recruiter/drives/:id:",
-        error
-      );
-
-      return res.status(500).json({
-        success: false,
-        message:
-          error?.message ||
-          "Internal server error",
-      });
-    }
-  }
-);
-
-
-
-// ======================================================
-// DELETE RECRUITMENT DRIVE
-// DELETE /api/recruiter/drives/:id
-// ======================================================
-
-app.delete(
-  "/api/recruiter/drives/:id",
-  requireAuth,
-  async (req, res) => {
-    try {
-      const userId = req.user.id;
-      const driveId = req.params.id;
-
-
-      // --------------------------------------------------
-      // FIND RECRUITER
-      // --------------------------------------------------
-
-      const {
-        data: recruiter,
-        error: recruiterError,
-      } = await supabaseAdmin
-        .from("recruiter_profiles")
-        .select(
-          "id, company_verified"
-        )
-        .eq("user_id", userId)
-        .maybeSingle();
-
-      if (recruiterError) {
-        return res.status(500).json({
-          success: false,
-          message:
-            "Unable to load recruiter profile",
-        });
-      }
-
-      if (!recruiter) {
-        return res.status(404).json({
-          success: false,
-          message:
-            "Recruiter profile not found",
-        });
-      }
-
-
-      // --------------------------------------------------
-      // COMPANY VERIFIED
-      // --------------------------------------------------
-
-      if (
-        recruiter.company_verified !==
-        true
-      ) {
-        return res.status(403).json({
-          success: false,
-          message:
-            "Recruitment Drive access is locked until your company is verified",
-        });
-      }
-
-
-      // --------------------------------------------------
-      // GET DRIVE
-      // --------------------------------------------------
-
-      const {
-        data: drive,
-        error: driveError,
-      } = await supabaseAdmin
-        .from("recruitment_drives")
-        .select(
-          "id, created_at"
-        )
-        .eq("id", driveId)
-        .eq(
-          "recruiter_id",
-          recruiter.id
-        )
-        .maybeSingle();
-
-      if (driveError) {
-        return res.status(500).json({
-          success: false,
-          message:
-            "Unable to load recruitment drive",
-        });
-      }
-
-      if (!drive) {
-        return res.status(404).json({
-          success: false,
-          message:
-            "Recruitment drive not found",
-        });
-      }
-
-
-      // --------------------------------------------------
-      // 4 MONTH RESTRICTION
-      // --------------------------------------------------
-
-      const createdAt =
-        new Date(
-          drive.created_at
-        );
-
-      const fourMonthsAgo =
-        new Date();
-
-      fourMonthsAgo.setMonth(
-        fourMonthsAgo.getMonth() - 4
-      );
-
-      if (
-        createdAt > fourMonthsAgo
-      ) {
-        return res.status(403).json({
-          success: false,
-          message:
-            "You can delete this recruitment drive only after 4 months from its creation",
-        });
-      }
-
-
-      // --------------------------------------------------
-      // DELETE
-      // --------------------------------------------------
-
-      const {
-        error,
-      } = await supabaseAdmin
-        .from("recruitment_drives")
-        .delete()
-        .eq(
-          "id",
-          driveId
-        )
-        .eq(
-          "recruiter_id",
-          recruiter.id
-        );
-
-      if (error) {
-        console.error(
-          "❌ Delete recruitment drive error:",
-          error
-        );
-
-        return res.status(400).json({
-          success: false,
-          message:
-            error.message ||
-            "Unable to delete recruitment drive",
-        });
-      }
-
-      return res.status(200).json({
-        success: true,
-        message:
-          "Recruitment drive deleted successfully",
-      });
-
-    } catch (error) {
-      console.error(
-        "❌ DELETE /api/recruiter/drives/:id:",
-        error
-      );
-
-      return res.status(500).json({
-        success: false,
-        message:
-          error?.message ||
-          "Internal server error",
-      });
-    }
-  }
-);
 
 
 // ======================================================
