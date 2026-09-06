@@ -3751,6 +3751,196 @@ app.put(
     }
   }
 );
+
+// ======================================================
+// ADMIN / SUBADMIN - GET ALL CANDIDATES
+// GET /api/admin/candidates
+//
+// Returns complete candidate profile information.
+//
+// Accessible only to:
+//   - admin
+//   - subadmin
+//
+// Does NOT include:
+//   - passwords
+//   - access tokens
+//   - refresh tokens
+//   - Supabase Auth secrets
+//
+// Candidate table fields returned:
+//   id
+//   user_id
+//   full_name
+//   date_of_birth
+//   gender
+//   phone_number
+//   alternative_phone_number
+//   email
+//   alternative_email
+//   address
+//   city
+//   state
+//   pincode
+//   aadhaar_verified
+//   aadhaar_last_four
+//   education_verified
+//   highest_qualification
+//   qualification_name
+//   specialization
+//   university_or_board
+//   passing_year
+//   percentage
+//   has_experience
+//   experience_type
+//   total_experience_months
+//   company_name
+//   job_title
+//   experience_start_date
+//   experience_end_date
+//   experience_description
+//   self_experience_title
+//   self_experience_description
+//   self_experience_start_date
+//   self_experience_end_date
+//   self_experience_proof_available
+//   preferred_job_role
+//   information_declaration_accepted
+//   declaration_accepted_at
+//   status
+//   created_at
+//   updated_at
+// ======================================================
+
+app.get(
+  "/api/admin/candidates",
+  requireAuth,
+  requireAdminHierarchy(["admin", "subadmin"]),
+  async (req, res) => {
+    try {
+      // --------------------------------------------------
+      // GET ALL CANDIDATES
+      // --------------------------------------------------
+
+      const {
+        data,
+        error,
+      } = await supabaseAdmin
+        .from("candidate_profiles")
+        .select(`
+          id,
+          user_id,
+
+          full_name,
+          date_of_birth,
+          gender,
+
+          phone_number,
+          alternative_phone_number,
+
+          email,
+          alternative_email,
+
+          address,
+          city,
+          state,
+          pincode,
+
+          aadhaar_verified,
+          aadhaar_last_four,
+
+          education_verified,
+          highest_qualification,
+          qualification_name,
+          specialization,
+          university_or_board,
+          passing_year,
+          percentage,
+
+          has_experience,
+          experience_type,
+          total_experience_months,
+
+          company_name,
+          job_title,
+          experience_start_date,
+          experience_end_date,
+          experience_description,
+
+          self_experience_title,
+          self_experience_description,
+          self_experience_start_date,
+          self_experience_end_date,
+          self_experience_proof_available,
+
+          preferred_job_role,
+
+          information_declaration_accepted,
+          declaration_accepted_at,
+
+          status,
+          created_at,
+          updated_at
+        `)
+        .order("created_at", {
+          ascending: false,
+        });
+
+      // --------------------------------------------------
+      // DATABASE ERROR
+      // --------------------------------------------------
+
+      if (error) {
+        console.error(
+          "❌ Get all candidates error:",
+          error
+        );
+
+        return res.status(500).json({
+          success: false,
+          message:
+            "Failed to load candidate information",
+        });
+      }
+
+      // --------------------------------------------------
+      // SUCCESS
+      // --------------------------------------------------
+
+      return res.status(200).json({
+        success: true,
+        count: data?.length || 0,
+        candidates: data || [],
+      });
+
+    } catch (error) {
+      console.error(
+        "❌ Admin candidates endpoint error:",
+        error
+      );
+
+      return res.status(500).json({
+        success: false,
+        message:
+          error?.message ||
+          "Internal server error",
+      });
+    }
+  }
+);
+
+
+// ======================================================
+// ADMIN / SUBADMIN - VERIFY CANDIDATE
+// PATCH /api/admin/candidates/:candidateId/verify
+//
+// Verifiable fields:
+//   - aadhaar_verified
+//   - education_verified
+//
+// experience_verified is NOT used.
+// ======================================================
+
 app.patch(
   "/api/admin/candidates/:candidateId/verify",
   requireAuth,
@@ -3759,35 +3949,71 @@ app.patch(
     try {
       const { candidateId } = req.params;
 
+      // --------------------------------------------------
+      // VALIDATE CANDIDATE ID
+      // --------------------------------------------------
+
+      if (!candidateId || !isUUID(candidateId)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid candidate ID",
+        });
+      }
+
       const {
-  aadhaar_verified,
-  education_verified
-} = req.body;
+        aadhaar_verified,
+        education_verified,
+      } = req.body;
 
-const updates = {};
+      const updates = {};
 
-if (aadhaar_verified !== undefined) {
-  updates.aadhaar_verified = Boolean(
-    aadhaar_verified
-  );
-}
+      // --------------------------------------------------
+      // AADHAAR VERIFICATION
+      // --------------------------------------------------
 
-if (education_verified !== undefined) {
-  updates.education_verified = Boolean(
-    education_verified
-  );
-}
+      if (aadhaar_verified !== undefined) {
+        updates.aadhaar_verified =
+          aadhaar_verified === true ||
+          aadhaar_verified === "true";
+      }
+
+      // --------------------------------------------------
+      // EDUCATION VERIFICATION
+      // --------------------------------------------------
+
+      if (education_verified !== undefined) {
+        updates.education_verified =
+          education_verified === true ||
+          education_verified === "true";
+      }
+
+      // --------------------------------------------------
+      // NOTHING TO UPDATE
+      // --------------------------------------------------
 
       if (Object.keys(updates).length === 0) {
         return res.status(400).json({
           success: false,
-          message: "No verification field provided"
+          message:
+            "Provide aadhaar_verified or education_verified",
         });
       }
 
-      updates.updated_at = new Date().toISOString();
+      // --------------------------------------------------
+      // UPDATED TIMESTAMP
+      // --------------------------------------------------
 
-      const { data, error } = await supabaseAdmin
+      updates.updated_at =
+        new Date().toISOString();
+
+      // --------------------------------------------------
+      // UPDATE CANDIDATE
+      // --------------------------------------------------
+
+      const {
+        data,
+        error,
+      } = await supabaseAdmin
         .from("candidate_profiles")
         .update(updates)
         .eq("id", candidateId)
@@ -3797,36 +4023,55 @@ if (education_verified !== undefined) {
           full_name,
           aadhaar_verified,
           education_verified,
-          experience_verified,
           updated_at
         `)
         .single();
 
+      // --------------------------------------------------
+      // DATABASE ERROR
+      // --------------------------------------------------
+
       if (error) {
-        console.error("Admin verification error:", error);
+        console.error(
+          "❌ Admin candidate verification error:",
+          error
+        );
 
         return res.status(500).json({
           success: false,
-          message: "Failed to update verification status"
+          message:
+            "Failed to update candidate verification",
         });
       }
 
+      // --------------------------------------------------
+      // SUCCESS
+      // --------------------------------------------------
+
       return res.status(200).json({
         success: true,
-        message: "Candidate verification updated successfully",
-        candidate: data
+        message:
+          "Candidate verification updated successfully",
+        candidate: data,
       });
 
     } catch (error) {
-      console.error("Admin verify endpoint error:", error);
+      console.error(
+        "❌ Admin verify candidate endpoint error:",
+        error
+      );
 
       return res.status(500).json({
         success: false,
-        message: "Internal server error"
+        message:
+          error?.message ||
+          "Internal server error",
       });
     }
   }
 );
+
+
 
 // ======================================================
 // RECRUITER PROFILE + RECRUITMENT DRIVES
