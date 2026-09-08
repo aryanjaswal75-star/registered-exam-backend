@@ -5393,52 +5393,51 @@ app.get(
 // GET EXAMS
 // ======================================================
 
-app.get("/exams", async (req, res) => {
-
+app.get("/exams", async (req: Request, res: Response) => {
   try {
-
-    const {
-      data,
-      error,
-    } = await supabase
+    const { data, error } = await supabase
       .from("exams")
       .select(`
         id,
         title,
         exam_date,
         exam_fees,
+        already_give_exam_fees,
+        status,
         created_at
       `)
-      .order(
-        "exam_date",
-        { ascending: true }
-      );
-
+      .neq("status", "draft")
+      .order("exam_date", {
+        ascending: true,
+        nullsFirst: false,
+      });
 
     if (error) {
-      throw error;
+      console.error("❌ Supabase GET /exams:", error);
+
+      return res.status(500).json({
+        success: false,
+        error: error.message,
+      });
     }
 
-
-    return res.json({
+    return res.status(200).json({
       success: true,
-      exams: data || [],
+      exams: data ?? [],
     });
 
-  } catch (err) {
-
-    console.error(
-      "❌ GET /exams:",
-      err
-    );
+  } catch (err: unknown) {
+    console.error("❌ GET /exams:", err);
 
     return res.status(500).json({
       success: false,
-      error: err.message,
+      error:
+        err instanceof Error
+          ? err.message
+          : "Failed to fetch exams",
     });
   }
 });
-
 
 // ======================================================
 // GET EXAM PAPERS
