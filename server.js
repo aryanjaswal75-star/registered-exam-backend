@@ -5517,10 +5517,13 @@ app.get(
 // ======================================================
 // GET EXAMS
 // ======================================================
+// ======================================================
+// GET EXAMS
+// ======================================================
 
-app.get("/exams", async (req: Request, res: Response) => {
+app.get("/exams", async (req, res) => {
   try {
-    const { data, error } = await supabase
+    const { data, error } = await supabaseAdmin
       .from("exams")
       .select(`
         id,
@@ -5548,10 +5551,10 @@ app.get("/exams", async (req: Request, res: Response) => {
 
     return res.status(200).json({
       success: true,
-      exams: data ?? [],
+      exams: data || [],
     });
 
-  } catch (err: unknown) {
+  } catch (err) {
     console.error("❌ GET /exams:", err);
 
     return res.status(500).json({
