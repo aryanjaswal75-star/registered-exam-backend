@@ -4120,20 +4120,9 @@ app.patch(
     }
   }
 );
-
 // ======================================================
-// RECRUITMENT DRIVES
+// RECRUITER PROFILE
 // ======================================================
-//
-// CREATE
-// GET OWN
-// GET SINGLE
-// UPDATE after 4 months OR approved request
-// DELETE after 4 months OR approved request
-// CHANGE REQUEST before 4 months
-// GET OWN CHANGE REQUESTS
-// ======================================================
-
 
 // ======================================================
 // HELPER: GET RECRUITER PROFILE
@@ -4147,9 +4136,26 @@ async function getRecruiterProfile(userId) {
     .from("recruiter_profiles")
     .select(`
       id,
+      user_id,
       company_name,
+      company_type,
+      industry_type,
+      company_website,
+      company_email,
+      company_phone,
+      company_address,
+      city,
+      state,
+      pincode,
+      contact_person_name,
+      contact_person_designation,
+      contact_person_email,
+      contact_person_phone,
       company_verified,
-      status
+      verified_at,
+      status,
+      created_at,
+      updated_at
     `)
     .eq("user_id", userId)
     .maybeSingle();
@@ -4158,19 +4164,573 @@ async function getRecruiterProfile(userId) {
     throw error;
   }
 
-  return recruiter;
+  return recruiter || null;
 }
+
+
+// ======================================================
+// POST /api/recruiter/profile
+// CREATE RECRUITER PROFILE
+// ======================================================
+
+app.post(
+  "/api/recruiter/profile",
+  requireAuth,
+  async (req, res) => {
+    try {
+      const userId = req.user.id;
+
+      const body = req.body || {};
+
+      const {
+        company_name,
+        company_type,
+        industry_type,
+        company_website,
+        company_email,
+        company_phone,
+        company_address,
+        city,
+        state,
+        pincode,
+        contact_person_name,
+        contact_person_designation,
+        contact_person_email,
+        contact_person_phone,
+      } = body;
+
+      // --------------------------------------------------
+      // REQUIRED
+      // --------------------------------------------------
+
+      if (
+        typeof company_name !== "string" ||
+        !company_name.trim()
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "Company name is required",
+        });
+      }
+
+      if (
+        typeof company_email !== "string" ||
+        !company_email.trim()
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "Company email is required",
+        });
+      }
+
+      if (
+        typeof company_phone !== "string" ||
+        !company_phone.trim()
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "Company phone is required",
+        });
+      }
+
+      if (
+        typeof company_address !== "string" ||
+        !company_address.trim()
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "Company address is required",
+        });
+      }
+
+      if (
+        typeof city !== "string" ||
+        !city.trim()
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "City / District is required",
+        });
+      }
+
+      if (
+        typeof state !== "string" ||
+        !state.trim()
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "State is required",
+        });
+      }
+
+      if (
+        typeof pincode !== "string" ||
+        !/^\d{6}$/.test(
+          pincode.trim()
+        )
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "A valid 6-digit PIN code is required",
+        });
+      }
+
+      if (
+        typeof contact_person_name !== "string" ||
+        !contact_person_name.trim()
+      ) {
+        return res.status(400).json({
+          success: false,
+          error:
+            "Contact person name is required",
+        });
+      }
+
+      // --------------------------------------------------
+      // CHECK EXISTING PROFILE
+      // --------------------------------------------------
+
+      const existing =
+        await getRecruiterProfile(userId);
+
+      if (existing) {
+        return res.status(409).json({
+          success: false,
+          error:
+            "Recruiter profile already exists",
+          profile: existing,
+        });
+      }
+
+      // --------------------------------------------------
+      // CREATE
+      // --------------------------------------------------
+
+      const {
+        data,
+        error,
+      } = await supabaseAdmin
+        .from("recruiter_profiles")
+        .insert({
+          user_id: userId,
+
+          company_name:
+            company_name.trim(),
+
+          company_type:
+            typeof company_type === "string" &&
+            company_type.trim()
+              ? company_type.trim()
+              : null,
+
+          industry_type:
+            typeof industry_type === "string" &&
+            industry_type.trim()
+              ? industry_type.trim()
+              : null,
+
+          company_website:
+            typeof company_website === "string" &&
+            company_website.trim()
+              ? company_website.trim()
+              : null,
+
+          company_email:
+            company_email
+              .trim()
+              .toLowerCase(),
+
+          company_phone:
+            company_phone.trim(),
+
+          company_address:
+            company_address.trim(),
+
+          city:
+            city.trim(),
+
+          state:
+            state.trim(),
+
+          pincode:
+            pincode.trim(),
+
+          contact_person_name:
+            contact_person_name.trim(),
+
+          contact_person_designation:
+            typeof contact_person_designation ===
+              "string" &&
+            contact_person_designation.trim()
+              ? contact_person_designation.trim()
+              : null,
+
+          contact_person_email:
+            typeof contact_person_email === "string" &&
+            contact_person_email.trim()
+              ? contact_person_email
+                  .trim()
+                  .toLowerCase()
+              : null,
+
+          contact_person_phone:
+            typeof contact_person_phone === "string" &&
+            contact_person_phone.trim()
+              ? contact_person_phone.trim()
+              : null,
+
+          // IMPORTANT:
+          // recruiter cannot verify itself
+          company_verified: false,
+          verified_at: null,
+          status: "pending",
+        })
+        .select("*")
+        .single();
+
+      if (error) {
+        console.error(
+          "❌ POST recruiter profile:",
+          error
+        );
+
+        return res.status(500).json({
+          success: false,
+          error: error.message,
+        });
+      }
+
+      return res.status(201).json({
+        success: true,
+        message:
+          "Company information submitted successfully and is awaiting verification",
+        profile: data,
+      });
+    } catch (error) {
+      console.error(
+        "❌ POST /api/recruiter/profile:",
+        error
+      );
+
+      return res.status(500).json({
+        success: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : "Unable to create recruiter profile",
+      });
+    }
+  }
+);
+
+
+// ======================================================
+// GET /api/recruiter/profile
+// ======================================================
+
+app.get(
+  "/api/recruiter/profile",
+  requireAuth,
+  async (req, res) => {
+    try {
+      const userId = req.user.id;
+
+      const recruiter =
+        await getRecruiterProfile(userId);
+
+      if (!recruiter) {
+        return res.status(404).json({
+          success: false,
+          error:
+            "Recruiter profile not found",
+        });
+      }
+
+      return res.status(200).json({
+        success: true,
+        profile: recruiter,
+      });
+    } catch (error) {
+      console.error(
+        "❌ GET /api/recruiter/profile:",
+        error
+      );
+
+      return res.status(500).json({
+        success: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : "Unable to load recruiter profile",
+      });
+    }
+  }
+);
+
+
+// ======================================================
+// PATCH /api/recruiter/profile
+// ======================================================
+
+app.patch(
+  "/api/recruiter/profile",
+  requireAuth,
+  async (req, res) => {
+    try {
+      const userId = req.user.id;
+
+      const body = req.body || {};
+
+      const {
+        company_name,
+        company_type,
+        industry_type,
+        company_website,
+        company_email,
+        company_phone,
+        company_address,
+        city,
+        state,
+        pincode,
+        contact_person_name,
+        contact_person_designation,
+        contact_person_email,
+        contact_person_phone,
+      } = body;
+
+      // --------------------------------------------------
+      // REQUIRED
+      // --------------------------------------------------
+
+      if (
+        typeof company_name !== "string" ||
+        !company_name.trim()
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "Company name is required",
+        });
+      }
+
+      if (
+        typeof company_email !== "string" ||
+        !company_email.trim()
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "Company email is required",
+        });
+      }
+
+      if (
+        typeof company_phone !== "string" ||
+        !company_phone.trim()
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "Company phone is required",
+        });
+      }
+
+      if (
+        typeof company_address !== "string" ||
+        !company_address.trim()
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "Company address is required",
+        });
+      }
+
+      if (
+        typeof city !== "string" ||
+        !city.trim()
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "City / District is required",
+        });
+      }
+
+      if (
+        typeof state !== "string" ||
+        !state.trim()
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "State is required",
+        });
+      }
+
+      if (
+        typeof pincode !== "string" ||
+        !/^\d{6}$/.test(
+          pincode.trim()
+        )
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "A valid 6-digit PIN code is required",
+        });
+      }
+
+      if (
+        typeof contact_person_name !== "string" ||
+        !contact_person_name.trim()
+      ) {
+        return res.status(400).json({
+          success: false,
+          error:
+            "Contact person name is required",
+        });
+      }
+
+      // --------------------------------------------------
+      // PROFILE MUST EXIST
+      // --------------------------------------------------
+
+      const recruiter =
+        await getRecruiterProfile(userId);
+
+      if (!recruiter) {
+        return res.status(404).json({
+          success: false,
+          error:
+            "Recruiter profile not found",
+        });
+      }
+
+      // --------------------------------------------------
+      // UPDATE
+      // --------------------------------------------------
+
+      const {
+        data,
+        error,
+      } = await supabaseAdmin
+        .from("recruiter_profiles")
+        .update({
+          company_name:
+            company_name.trim(),
+
+          company_type:
+            typeof company_type === "string" &&
+            company_type.trim()
+              ? company_type.trim()
+              : null,
+
+          industry_type:
+            typeof industry_type === "string" &&
+            industry_type.trim()
+              ? industry_type.trim()
+              : null,
+
+          company_website:
+            typeof company_website === "string" &&
+            company_website.trim()
+              ? company_website.trim()
+              : null,
+
+          company_email:
+            company_email
+              .trim()
+              .toLowerCase(),
+
+          company_phone:
+            company_phone.trim(),
+
+          company_address:
+            company_address.trim(),
+
+          city:
+            city.trim(),
+
+          state:
+            state.trim(),
+
+          pincode:
+            pincode.trim(),
+
+          contact_person_name:
+            contact_person_name.trim(),
+
+          contact_person_designation:
+            typeof contact_person_designation ===
+              "string" &&
+            contact_person_designation.trim()
+              ? contact_person_designation.trim()
+              : null,
+
+          contact_person_email:
+            typeof contact_person_email === "string" &&
+            contact_person_email.trim()
+              ? contact_person_email
+                  .trim()
+                  .toLowerCase()
+              : null,
+
+          contact_person_phone:
+            typeof contact_person_phone === "string" &&
+            contact_person_phone.trim()
+              ? contact_person_phone.trim()
+              : null,
+
+          updated_at:
+            new Date().toISOString(),
+        })
+        .eq("user_id", userId)
+        .select("*")
+        .single();
+
+      if (error) {
+        console.error(
+          "❌ PATCH recruiter profile:",
+          error
+        );
+
+        return res.status(500).json({
+          success: false,
+          error: error.message,
+        });
+      }
+
+      return res.status(200).json({
+        success: true,
+        message:
+          "Company information updated successfully",
+        profile: data,
+      });
+    } catch (error) {
+      console.error(
+        "❌ PATCH /api/recruiter/profile:",
+        error
+      );
+
+      return res.status(500).json({
+        success: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : "Unable to update recruiter profile",
+      });
+    }
+  }
+);
+
+
+// ======================================================
+// RECRUITMENT DRIVES
+// ======================================================
 
 
 // ======================================================
 // HELPER: GET DRIVE + PERMISSIONS
 // ======================================================
 
-async function getDrivePermission(driveId, recruiterId) {
-  // --------------------------------------------------
-  // GET DRIVE
-  // --------------------------------------------------
-
+async function getDrivePermission(
+  driveId,
+  recruiterId
+) {
   const {
     data: drive,
     error: driveError,
@@ -4190,12 +4750,15 @@ async function getDrivePermission(driveId, recruiterId) {
   }
 
   // --------------------------------------------------
-  // CHECK 4 MONTHS
+  // FOUR MONTH CHECK
   // --------------------------------------------------
 
-  const createdAt = new Date(drive.created_at);
+  const createdAt =
+    new Date(drive.created_at);
 
-  const fourMonthsAgo = new Date();
+  const fourMonthsAgo =
+    new Date();
+
   fourMonthsAgo.setMonth(
     fourMonthsAgo.getMonth() - 4
   );
@@ -4204,12 +4767,13 @@ async function getDrivePermission(driveId, recruiterId) {
     createdAt <= fourMonthsAgo;
 
   // --------------------------------------------------
-  // CHECK APPROVED REQUEST
+  // APPROVED CHANGE REQUEST
   // --------------------------------------------------
 
   const {
     data: approvedRequest,
-    error: approvedRequestError,
+    error:
+      approvedRequestError,
   } = await supabaseAdmin
     .from("drive_change_requests")
     .select(`
@@ -4220,8 +4784,14 @@ async function getDrivePermission(driveId, recruiterId) {
       reviewed_at
     `)
     .eq("drive_id", driveId)
-    .eq("recruiter_id", recruiterId)
-    .eq("status", "approved")
+    .eq(
+      "recruiter_id",
+      recruiterId
+    )
+    .eq(
+      "status",
+      "approved"
+    )
     .order("reviewed_at", {
       ascending: false,
     })
@@ -4235,10 +4805,6 @@ async function getDrivePermission(driveId, recruiterId) {
   const approved =
     !!approvedRequest;
 
-  // --------------------------------------------------
-  // FINAL PERMISSION
-  // --------------------------------------------------
-
   const canModify =
     fourMonthsCompleted ||
     approved;
@@ -4249,11 +4815,14 @@ async function getDrivePermission(driveId, recruiterId) {
     permissions: {
       can_view: true,
 
-      can_edit: canModify,
+      can_edit:
+        canModify,
 
-      can_update: canModify,
+      can_update:
+        canModify,
 
-      can_delete: canModify,
+      can_delete:
+        canModify,
 
       can_request_change:
         !fourMonthsCompleted &&
@@ -4273,8 +4842,8 @@ async function getDrivePermission(driveId, recruiterId) {
 
 
 // ======================================================
-// CREATE RECRUITMENT DRIVE
 // POST /api/recruiter/drives
+// CREATE
 // ======================================================
 
 app.post(
@@ -4283,6 +4852,9 @@ app.post(
   async (req, res) => {
     try {
       const userId = req.user.id;
+
+      const body =
+        req.body || {};
 
       const {
         title,
@@ -4298,44 +4870,58 @@ app.post(
         salary_type,
         work_mode,
         job_location,
-      } = req.body;
+      } = body;
 
       // --------------------------------------------------
       // REQUIRED TEXT
       // --------------------------------------------------
 
       const requiredTextFields = {
-        title: "Drive title is required",
+        title:
+          "Drive title is required",
+
         recruitment_type:
           "Recruitment type is required",
+
         job_role:
           "Job role is required",
+
         job_description:
           "Job description is required",
+
         required_qualification:
           "Required qualification is required",
+
         required_specialization:
           "Required specialization is required",
+
         required_experience:
           "Required experience is required",
+
         salary_type:
           "Salary type is required",
+
         work_mode:
           "Work mode is required",
+
         job_location:
           "Job location is required",
       };
 
-      for (const [field, message] of Object.entries(
-        requiredTextFields
-      )) {
+      for (
+        const [field, message]
+        of Object.entries(
+          requiredTextFields
+        )
+      ) {
         if (
-          typeof req.body[field] !== "string" ||
-          !req.body[field].trim()
+          typeof body[field] !==
+            "string" ||
+          !body[field].trim()
         ) {
           return res.status(400).json({
             success: false,
-            message,
+            error: message,
           });
         }
       }
@@ -4344,27 +4930,18 @@ app.post(
       // OPENINGS
       // --------------------------------------------------
 
-      if (
-        openings === undefined ||
-        openings === null ||
-        openings === ""
-      ) {
-        return res.status(400).json({
-          success: false,
-          message: "Openings is required",
-        });
-      }
-
       const finalOpenings =
         Number(openings);
 
       if (
-        !Number.isInteger(finalOpenings) ||
+        !Number.isInteger(
+          finalOpenings
+        ) ||
         finalOpenings < 1
       ) {
         return res.status(400).json({
           success: false,
-          message:
+          error:
             "Openings must be a positive whole number",
         });
       }
@@ -4373,30 +4950,6 @@ app.post(
       // SALARY
       // --------------------------------------------------
 
-      if (
-        salary_min === undefined ||
-        salary_min === null ||
-        salary_min === ""
-      ) {
-        return res.status(400).json({
-          success: false,
-          message:
-            "Minimum salary is required",
-        });
-      }
-
-      if (
-        salary_max === undefined ||
-        salary_max === null ||
-        salary_max === ""
-      ) {
-        return res.status(400).json({
-          success: false,
-          message:
-            "Maximum salary is required",
-        });
-      }
-
       const finalSalaryMin =
         Number(salary_min);
 
@@ -4404,23 +4957,27 @@ app.post(
         Number(salary_max);
 
       if (
-        !Number.isFinite(finalSalaryMin) ||
+        !Number.isFinite(
+          finalSalaryMin
+        ) ||
         finalSalaryMin < 0
       ) {
         return res.status(400).json({
           success: false,
-          message:
+          error:
             "Minimum salary must be a valid non-negative number",
         });
       }
 
       if (
-        !Number.isFinite(finalSalaryMax) ||
+        !Number.isFinite(
+          finalSalaryMax
+        ) ||
         finalSalaryMax < 0
       ) {
         return res.status(400).json({
           success: false,
-          message:
+          error:
             "Maximum salary must be a valid non-negative number",
         });
       }
@@ -4431,42 +4988,45 @@ app.post(
       ) {
         return res.status(400).json({
           success: false,
-          message:
+          error:
             "Minimum salary cannot be greater than maximum salary",
         });
       }
 
       // --------------------------------------------------
-      // GET RECRUITER
+      // RECRUITER
       // --------------------------------------------------
 
       const recruiter =
-        await getRecruiterProfile(userId);
+        await getRecruiterProfile(
+          userId
+        );
 
       if (!recruiter) {
         return res.status(404).json({
           success: false,
-          message:
+          error:
             "Recruiter profile not found",
         });
       }
 
       // --------------------------------------------------
-      // COMPANY VERIFICATION
+      // VERIFICATION
       // --------------------------------------------------
 
       if (
-        recruiter.company_verified !== true
+        recruiter.company_verified !==
+        true
       ) {
         return res.status(403).json({
           success: false,
-          message:
+          error:
             "Recruitment Drive access is locked until your company is verified",
         });
       }
 
       // --------------------------------------------------
-      // CREATE
+      // INSERT
       // --------------------------------------------------
 
       const {
@@ -4475,9 +5035,11 @@ app.post(
       } = await supabaseAdmin
         .from("recruitment_drives")
         .insert({
-          recruiter_id: recruiter.id,
+          recruiter_id:
+            recruiter.id,
 
-          title: title.trim(),
+          title:
+            title.trim(),
 
           recruitment_type:
             recruitment_type.trim(),
@@ -4515,23 +5077,22 @@ app.post(
           job_location:
             job_location.trim(),
 
-          // Platform controls this.
-          status: "active",
+          // Platform controlled
+          status:
+            "active",
         })
         .select("*")
         .single();
 
       if (error) {
         console.error(
-          "❌ Create recruitment drive:",
+          "❌ POST recruitment drive:",
           error
         );
 
         return res.status(500).json({
           success: false,
-          message:
-            error.message ||
-            "Unable to create recruitment drive",
+          error: error.message,
         });
       }
 
@@ -4546,11 +5107,12 @@ app.post(
           can_update: false,
           can_delete: false,
           can_request_change: true,
-          four_months_completed: false,
-          approved_change_request: false,
+          four_months_completed:
+            false,
+          approved_change_request:
+            false,
         },
       });
-
     } catch (error) {
       console.error(
         "❌ POST /api/recruiter/drives:",
@@ -4559,10 +5121,10 @@ app.post(
 
       return res.status(500).json({
         success: false,
-        message:
+        error:
           error instanceof Error
             ? error.message
-            : "Internal server error",
+            : "Unable to create recruitment drive",
       });
     }
   }
@@ -4570,8 +5132,8 @@ app.post(
 
 
 // ======================================================
-// GET OWN RECRUITMENT DRIVES
 // GET /api/recruiter/drives
+// OWN DRIVES
 // ======================================================
 
 app.get(
@@ -4582,22 +5144,25 @@ app.get(
       const userId = req.user.id;
 
       const recruiter =
-        await getRecruiterProfile(userId);
+        await getRecruiterProfile(
+          userId
+        );
 
       if (!recruiter) {
         return res.status(404).json({
           success: false,
-          message:
+          error:
             "Recruiter profile not found",
         });
       }
 
       if (
-        recruiter.company_verified !== true
+        recruiter.company_verified !==
+        true
       ) {
         return res.status(403).json({
           success: false,
-          message:
+          error:
             "Recruitment Drive access is locked until your company is verified",
         });
       }
@@ -4608,28 +5173,25 @@ app.get(
       } = await supabaseAdmin
         .from("recruitment_drives")
         .select("*")
-        .eq("recruiter_id", recruiter.id)
+        .eq(
+          "recruiter_id",
+          recruiter.id
+        )
         .order("created_at", {
           ascending: false,
         });
 
       if (error) {
         console.error(
-          "❌ Get recruitment drives:",
+          "❌ GET recruitment drives:",
           error
         );
 
         return res.status(500).json({
           success: false,
-          message:
-            error.message ||
-            "Unable to load recruitment drives",
+          error: error.message,
         });
       }
-
-      // --------------------------------------------------
-      // ADD PERMISSION TO EACH DRIVE
-      // --------------------------------------------------
 
       const drivesWithPermissions =
         await Promise.all(
@@ -4645,6 +5207,8 @@ app.get(
                 ...drive,
                 permissions:
                   result.permissions,
+                approved_change_request:
+                  result.approved_change_request,
               };
             }
           )
@@ -4666,7 +5230,6 @@ app.get(
         drives:
           drivesWithPermissions,
       });
-
     } catch (error) {
       console.error(
         "❌ GET /api/recruiter/drives:",
@@ -4675,10 +5238,10 @@ app.get(
 
       return res.status(500).json({
         success: false,
-        message:
+        error:
           error instanceof Error
             ? error.message
-            : "Internal server error",
+            : "Unable to load recruitment drives",
       });
     }
   }
@@ -4686,7 +5249,6 @@ app.get(
 
 
 // ======================================================
-// GET SINGLE RECRUITMENT DRIVE
 // GET /api/recruiter/drives/:id
 // ======================================================
 
@@ -4696,34 +5258,27 @@ app.get(
   async (req, res) => {
     try {
       const userId = req.user.id;
-      const driveId = req.params.id;
+      const driveId =
+        req.params.id;
 
       if (!driveId) {
         return res.status(400).json({
           success: false,
-          message:
+          error:
             "Drive ID is required",
         });
       }
 
       const recruiter =
-        await getRecruiterProfile(userId);
+        await getRecruiterProfile(
+          userId
+        );
 
       if (!recruiter) {
         return res.status(404).json({
           success: false,
-          message:
+          error:
             "Recruiter profile not found",
-        });
-      }
-
-      if (
-        recruiter.company_verified !== true
-      ) {
-        return res.status(403).json({
-          success: false,
-          message:
-            "Recruitment Drive access is locked until your company is verified",
         });
       }
 
@@ -4736,7 +5291,7 @@ app.get(
       if (!result) {
         return res.status(404).json({
           success: false,
-          message:
+          error:
             "Recruitment drive not found",
         });
       }
@@ -4763,7 +5318,6 @@ app.get(
         approved_change_request:
           result.approved_change_request,
       });
-
     } catch (error) {
       console.error(
         "❌ GET /api/recruiter/drives/:id:",
@@ -4772,10 +5326,10 @@ app.get(
 
       return res.status(500).json({
         success: false,
-        message:
+        error:
           error instanceof Error
             ? error.message
-            : "Internal server error",
+            : "Unable to load recruitment drive",
       });
     }
   }
@@ -4783,7 +5337,6 @@ app.get(
 
 
 // ======================================================
-// UPDATE RECRUITMENT DRIVE
 // PATCH /api/recruiter/drives/:id
 // ======================================================
 
@@ -4793,15 +5346,18 @@ app.patch(
   async (req, res) => {
     try {
       const userId = req.user.id;
-      const driveId = req.params.id;
+      const driveId =
+        req.params.id;
 
       const recruiter =
-        await getRecruiterProfile(userId);
+        await getRecruiterProfile(
+          userId
+        );
 
       if (!recruiter) {
         return res.status(404).json({
           success: false,
-          message:
+          error:
             "Recruiter profile not found",
         });
       }
@@ -4815,14 +5371,10 @@ app.patch(
       if (!result) {
         return res.status(404).json({
           success: false,
-          message:
+          error:
             "Recruitment drive not found",
         });
       }
-
-      // --------------------------------------------------
-      // PERMISSION
-      // --------------------------------------------------
 
       if (
         !result.permissions.can_update
@@ -4830,17 +5382,13 @@ app.patch(
         return res.status(403).json({
           success: false,
 
-          message:
-            "This recruitment drive cannot be updated yet. You need to complete 4 months or receive admin approval for your change request.",
+          error:
+            "This recruitment drive cannot be updated yet. Complete 4 months or receive administrator approval for your change request.",
 
           permissions:
             result.permissions,
         });
       }
-
-      // --------------------------------------------------
-      // ALLOWED FIELDS
-      // --------------------------------------------------
 
       const allowedFields = [
         "title",
@@ -4858,35 +5406,36 @@ app.patch(
         "job_location",
       ];
 
+      const body =
+        req.body || {};
+
       const updateData = {};
 
-      for (const field of allowedFields) {
+      for (
+        const field of allowedFields
+      ) {
         if (
-          req.body[field] !== undefined
+          body[field] !==
+          undefined
         ) {
-          const value =
-            req.body[field];
-
           updateData[field] =
-            typeof value === "string"
-              ? value.trim()
-              : value;
+            typeof body[field] ===
+            "string"
+              ? body[field].trim()
+              : body[field];
         }
       }
 
       if (
-        Object.keys(updateData).length === 0
+        Object.keys(updateData)
+          .length === 0
       ) {
         return res.status(400).json({
           success: false,
-          message:
+          error:
             "No valid fields provided for update",
         });
       }
-
-      // --------------------------------------------------
-      // VALIDATE TEXT
-      // --------------------------------------------------
 
       const textFields = [
         "title",
@@ -4901,27 +5450,27 @@ app.patch(
         "job_location",
       ];
 
-      for (const field of textFields) {
+      for (
+        const field of textFields
+      ) {
         if (
-          updateData[field] !== undefined &&
+          updateData[field] !==
+            undefined &&
           !String(
             updateData[field]
           ).trim()
         ) {
           return res.status(400).json({
             success: false,
-            message:
+            error:
               `${field} cannot be empty`,
           });
         }
       }
 
-      // --------------------------------------------------
-      // OPENINGS
-      // --------------------------------------------------
-
       if (
-        updateData.openings !== undefined
+        updateData.openings !==
+        undefined
       ) {
         const value =
           Number(
@@ -4929,12 +5478,14 @@ app.patch(
           );
 
         if (
-          !Number.isInteger(value) ||
+          !Number.isInteger(
+            value
+          ) ||
           value < 1
         ) {
           return res.status(400).json({
             success: false,
-            message:
+            error:
               "Openings must be a positive whole number",
           });
         }
@@ -4943,12 +5494,9 @@ app.patch(
           value;
       }
 
-      // --------------------------------------------------
-      // SALARY MIN
-      // --------------------------------------------------
-
       if (
-        updateData.salary_min !== undefined
+        updateData.salary_min !==
+        undefined
       ) {
         const value =
           Number(
@@ -4956,12 +5504,14 @@ app.patch(
           );
 
         if (
-          !Number.isFinite(value) ||
+          !Number.isFinite(
+            value
+          ) ||
           value < 0
         ) {
           return res.status(400).json({
             success: false,
-            message:
+            error:
               "Minimum salary must be a valid non-negative number",
           });
         }
@@ -4970,12 +5520,9 @@ app.patch(
           value;
       }
 
-      // --------------------------------------------------
-      // SALARY MAX
-      // --------------------------------------------------
-
       if (
-        updateData.salary_max !== undefined
+        updateData.salary_max !==
+        undefined
       ) {
         const value =
           Number(
@@ -4983,12 +5530,14 @@ app.patch(
           );
 
         if (
-          !Number.isFinite(value) ||
+          !Number.isFinite(
+            value
+          ) ||
           value < 0
         ) {
           return res.status(400).json({
             success: false,
-            message:
+            error:
               "Maximum salary must be a valid non-negative number",
           });
         }
@@ -4997,45 +5546,52 @@ app.patch(
           value;
       }
 
-      // --------------------------------------------------
-      // CHECK FINAL SALARY RANGE
-      // --------------------------------------------------
-
       const finalSalaryMin =
-        updateData.salary_min !== undefined
-          ? Number(updateData.salary_min)
-          : Number(result.drive.salary_min);
+        updateData.salary_min !==
+        undefined
+          ? Number(
+              updateData.salary_min
+            )
+          : Number(
+              result.drive.salary_min
+            );
 
       const finalSalaryMax =
-        updateData.salary_max !== undefined
-          ? Number(updateData.salary_max)
-          : Number(result.drive.salary_max);
+        updateData.salary_max !==
+        undefined
+          ? Number(
+              updateData.salary_max
+            )
+          : Number(
+              result.drive.salary_max
+            );
 
       if (
-        Number.isFinite(finalSalaryMin) &&
-        Number.isFinite(finalSalaryMax) &&
-        finalSalaryMin > finalSalaryMax
+        Number.isFinite(
+          finalSalaryMin
+        ) &&
+        Number.isFinite(
+          finalSalaryMax
+        ) &&
+        finalSalaryMin >
+          finalSalaryMax
       ) {
         return res.status(400).json({
           success: false,
-          message:
+          error:
             "Minimum salary cannot be greater than maximum salary",
         });
       }
 
-      // --------------------------------------------------
-      // NEVER ALLOW THESE
-      // --------------------------------------------------
-      //
-      // id
-      // recruiter_id
-      // created_at
-      // updated_at
-      // status
-      //
-      // They are platform controlled.
-      // --------------------------------------------------
-
+      /*
+       * Never accept:
+       *
+       * id
+       * recruiter_id
+       * status
+       * created_at
+       * updated_at
+       */
       updateData.updated_at =
         new Date().toISOString();
 
@@ -5045,7 +5601,10 @@ app.patch(
       } = await supabaseAdmin
         .from("recruitment_drives")
         .update(updateData)
-        .eq("id", driveId)
+        .eq(
+          "id",
+          driveId
+        )
         .eq(
           "recruiter_id",
           recruiter.id
@@ -5055,31 +5614,24 @@ app.patch(
 
       if (error) {
         console.error(
-          "❌ Update recruitment drive:",
+          "❌ PATCH recruitment drive:",
           error
         );
 
         return res.status(500).json({
           success: false,
-          message:
-            error.message ||
-            "Unable to update recruitment drive",
+          error: error.message,
         });
       }
 
       return res.status(200).json({
         success: true,
-
         message:
           "Recruitment drive updated successfully",
-
-        drive:
-          data,
-
+        drive: data,
         permissions:
           result.permissions,
       });
-
     } catch (error) {
       console.error(
         "❌ PATCH /api/recruiter/drives/:id:",
@@ -5088,10 +5640,10 @@ app.patch(
 
       return res.status(500).json({
         success: false,
-        message:
+        error:
           error instanceof Error
             ? error.message
-            : "Internal server error",
+            : "Unable to update recruitment drive",
       });
     }
   }
@@ -5099,7 +5651,6 @@ app.patch(
 
 
 // ======================================================
-// DELETE RECRUITMENT DRIVE
 // DELETE /api/recruiter/drives/:id
 // ======================================================
 
@@ -5109,15 +5660,18 @@ app.delete(
   async (req, res) => {
     try {
       const userId = req.user.id;
-      const driveId = req.params.id;
+      const driveId =
+        req.params.id;
 
       const recruiter =
-        await getRecruiterProfile(userId);
+        await getRecruiterProfile(
+          userId
+        );
 
       if (!recruiter) {
         return res.status(404).json({
           success: false,
-          message:
+          error:
             "Recruiter profile not found",
         });
       }
@@ -5131,39 +5685,32 @@ app.delete(
       if (!result) {
         return res.status(404).json({
           success: false,
-          message:
+          error:
             "Recruitment drive not found",
         });
       }
-
-      // --------------------------------------------------
-      // PERMISSION
-      // --------------------------------------------------
 
       if (
         !result.permissions.can_delete
       ) {
         return res.status(403).json({
           success: false,
-
-          message:
-            "This recruitment drive cannot be deleted yet. You need to complete 4 months or receive admin approval for your change request.",
-
+          error:
+            "This recruitment drive cannot be deleted yet. Complete 4 months or receive administrator approval for your change request.",
           permissions:
             result.permissions,
         });
       }
-
-      // --------------------------------------------------
-      // DELETE
-      // --------------------------------------------------
 
       const {
         error,
       } = await supabaseAdmin
         .from("recruitment_drives")
         .delete()
-        .eq("id", driveId)
+        .eq(
+          "id",
+          driveId
+        )
         .eq(
           "recruiter_id",
           recruiter.id
@@ -5171,15 +5718,13 @@ app.delete(
 
       if (error) {
         console.error(
-          "❌ Delete recruitment drive:",
+          "❌ DELETE recruitment drive:",
           error
         );
 
         return res.status(500).json({
           success: false,
-          message:
-            error.message ||
-            "Unable to delete recruitment drive",
+          error: error.message,
         });
       }
 
@@ -5188,7 +5733,6 @@ app.delete(
         message:
           "Recruitment drive deleted successfully",
       });
-
     } catch (error) {
       console.error(
         "❌ DELETE /api/recruiter/drives/:id:",
@@ -5197,10 +5741,10 @@ app.delete(
 
       return res.status(500).json({
         success: false,
-        message:
+        error:
           error instanceof Error
             ? error.message
-            : "Internal server error",
+            : "Unable to delete recruitment drive",
       });
     }
   }
@@ -5208,7 +5752,6 @@ app.delete(
 
 
 // ======================================================
-// REQUEST CHANGE PERMISSION
 // POST /api/recruiter/drives/:id/change-request
 // ======================================================
 
@@ -5218,46 +5761,41 @@ app.post(
   async (req, res) => {
     try {
       const userId = req.user.id;
-      const driveId = req.params.id;
+      const driveId =
+        req.params.id;
+
+      const body =
+        req.body || {};
 
       const {
         issue,
         requested_changes,
-      } = req.body;
-
-      // --------------------------------------------------
-      // VALIDATE ISSUE
-      // --------------------------------------------------
+      } = body;
 
       if (
-        typeof issue !== "string" ||
+        typeof issue !==
+          "string" ||
         !issue.trim()
       ) {
         return res.status(400).json({
           success: false,
-          message:
+          error:
             "Issue is required",
         });
       }
 
-      // --------------------------------------------------
-      // GET RECRUITER
-      // --------------------------------------------------
-
       const recruiter =
-        await getRecruiterProfile(userId);
+        await getRecruiterProfile(
+          userId
+        );
 
       if (!recruiter) {
         return res.status(404).json({
           success: false,
-          message:
+          error:
             "Recruiter profile not found",
         });
       }
-
-      // --------------------------------------------------
-      // GET DRIVE
-      // --------------------------------------------------
 
       const result =
         await getDrivePermission(
@@ -5268,14 +5806,10 @@ app.post(
       if (!result) {
         return res.status(404).json({
           success: false,
-          message:
+          error:
             "Recruitment drive not found",
         });
       }
-
-      // --------------------------------------------------
-      // ALREADY 4 MONTHS
-      // --------------------------------------------------
 
       if (
         result.permissions
@@ -5283,14 +5817,10 @@ app.post(
       ) {
         return res.status(400).json({
           success: false,
-          message:
+          error:
             "This drive can already be changed directly because 4 months have been completed",
         });
       }
-
-      // --------------------------------------------------
-      // ALREADY APPROVED
-      // --------------------------------------------------
 
       if (
         result.permissions
@@ -5298,22 +5828,26 @@ app.post(
       ) {
         return res.status(400).json({
           success: false,
-          message:
+          error:
             "This drive already has an approved change request",
         });
       }
 
-      // --------------------------------------------------
-      // CHECK PENDING REQUEST
-      // --------------------------------------------------
-
       const {
         data: pendingRequest,
-        error: pendingError,
+        error:
+          pendingError,
       } = await supabaseAdmin
-        .from("drive_change_requests")
-        .select("id, status")
-        .eq("drive_id", driveId)
+        .from(
+          "drive_change_requests"
+        )
+        .select(
+          "id,status"
+        )
+        .eq(
+          "drive_id",
+          driveId
+        )
         .eq(
           "recruiter_id",
           recruiter.id
@@ -5331,22 +5865,20 @@ app.post(
       if (pendingRequest) {
         return res.status(409).json({
           success: false,
-          message:
+          error:
             "A change request is already pending for this drive",
           request:
             pendingRequest,
         });
       }
 
-      // --------------------------------------------------
-      // CREATE
-      // --------------------------------------------------
-
       const {
         data,
         error,
       } = await supabaseAdmin
-        .from("drive_change_requests")
+        .from(
+          "drive_change_requests"
+        )
         .insert({
           drive_id:
             driveId,
@@ -5358,10 +5890,10 @@ app.post(
             issue.trim(),
 
           requested_changes:
-            requested_changes
-              ? String(
-                  requested_changes
-                ).trim()
+            typeof requested_changes ===
+              "string" &&
+            requested_changes.trim()
+              ? requested_changes.trim()
               : null,
 
           status:
@@ -5377,45 +5909,42 @@ app.post(
         );
 
         if (
-          error.code === "23505"
+          error.code ===
+          "23505"
         ) {
           return res.status(409).json({
             success: false,
-            message:
+            error:
               "A change request is already pending for this drive",
           });
         }
 
         return res.status(500).json({
           success: false,
-          message:
-            error.message ||
-            "Unable to create change request",
+          error:
+            error.message,
         });
       }
 
       return res.status(201).json({
         success: true,
-
         message:
           "Change request submitted successfully",
-
         request:
           data,
       });
-
     } catch (error) {
       console.error(
-        "❌ POST /api/recruiter/drives/:id/change-request:",
+        "❌ POST change request:",
         error
       );
 
       return res.status(500).json({
         success: false,
-        message:
+        error:
           error instanceof Error
             ? error.message
-            : "Internal server error",
+            : "Unable to create change request",
       });
     }
   }
@@ -5423,7 +5952,6 @@ app.post(
 
 
 // ======================================================
-// GET OWN CHANGE REQUESTS
 // GET /api/recruiter/change-requests
 // ======================================================
 
@@ -5435,12 +5963,14 @@ app.get(
       const userId = req.user.id;
 
       const recruiter =
-        await getRecruiterProfile(userId);
+        await getRecruiterProfile(
+          userId
+        );
 
       if (!recruiter) {
         return res.status(404).json({
           success: false,
-          message:
+          error:
             "Recruiter profile not found",
         });
       }
@@ -5449,7 +5979,9 @@ app.get(
         data,
         error,
       } = await supabaseAdmin
-        .from("drive_change_requests")
+        .from(
+          "drive_change_requests"
+        )
         .select(`
           id,
           drive_id,
@@ -5472,21 +6004,23 @@ app.get(
           "recruiter_id",
           recruiter.id
         )
-        .order("created_at", {
-          ascending: false,
-        });
+        .order(
+          "created_at",
+          {
+            ascending: false,
+          }
+        );
 
       if (error) {
         console.error(
-          "❌ Get recruiter change requests:",
+          "❌ GET change requests:",
           error
         );
 
         return res.status(500).json({
           success: false,
-          message:
-            error.message ||
-            "Unable to load change requests",
+          error:
+            error.message,
         });
       }
 
@@ -5495,7 +6029,6 @@ app.get(
         requests:
           data || [],
       });
-
     } catch (error) {
       console.error(
         "❌ GET /api/recruiter/change-requests:",
@@ -5504,16 +6037,14 @@ app.get(
 
       return res.status(500).json({
         success: false,
-        message:
+        error:
           error instanceof Error
             ? error.message
-            : "Internal server error",
+            : "Unable to load change requests",
       });
     }
   }
 );
-
-
 // ======================================================
 // GET EXAMS
 // ======================================================
