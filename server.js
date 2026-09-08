@@ -2812,7 +2812,57 @@ app.get(
     }
   }
 );
+app.get("/api/candidate/verified-status", requireAuth, async (req, res) => {
+  try {
+    const userId = req.user.id;
 
+    const { data, error } = await supabaseAdmin
+      .from("candidate_profiles")
+      .select(`
+        status,
+        aadhaar_verified,
+        education_verified
+      `)
+      .eq("user_id", userId)
+      .maybeSingle();
+
+    if (error) {
+      console.error("Candidate verification status error:", error);
+
+      return res.status(500).json({
+        success: false,
+        error: "Unable to fetch verification status"
+      });
+    }
+
+    // Candidate has not created their profile yet
+    if (!data) {
+      return res.json({
+        success: true,
+        profile_exists: false,
+        status: "not_submitted",
+        aadhaar_verified: false,
+        education_verified: false
+      });
+    }
+
+    return res.json({
+      success: true,
+      profile_exists: true,
+      status: data.status || "pending",
+      aadhaar_verified: !!data.aadhaar_verified,
+      education_verified: !!data.education_verified
+    });
+
+  } catch (err) {
+    console.error("GET /api/candidate/verified-status:", err);
+
+    return res.status(500).json({
+      success: false,
+      error: "Server error"
+    });
+  }
+});
 // ======================================================
 // UPDATE OWN CANDIDATE PROFILE
 // PUT /api/candidate/profile
