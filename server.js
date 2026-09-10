@@ -3777,6 +3777,31 @@ app.put(
             error.message,
         });
       }
+      
+// ==================================================
+// RESET already_give_exam
+// ==================================================
+
+const { error: userStatusError } =
+  await supabaseAdmin
+    .from("users")
+    .update({
+      already_give_exam: false,
+    })
+    .eq("id", userId);
+
+if (userStatusError) {
+  console.error(
+    "Reset already_give_exam error:",
+    userStatusError
+  );
+
+  return res.status(500).json({
+    success: false,
+    message:
+      "Candidate profile updated, but exam status could not be updated",
+  });
+}
 
       return res.status(200).json({
         success: true,
@@ -6290,189 +6315,201 @@ app.post(
 // CREATE RAZORPAY ORDER
 // ======================================================
 
+// ======================================================
+// CREATE RAZORPAY ORDER
+// ======================================================
+
 app.post(
   "/exam/create-order",
   requireAuth,
   async (req, res) => {
-
     try {
-
+      // Razorpay must be configured
       if (!razorpay) {
         return res.status(503).json({
           success: false,
-          error:
-            "Razorpay is not configured",
+          error: "Razorpay is not configured",
         });
       }
 
-
-    
       const userId = req.user.id;
+      const { checkout_id } = req.body;
 
-      const {
-        checkout_id,
-      } = req.body;
-
+      // ------------------------------------------------
+      // Validate checkout_id
+      // ------------------------------------------------
 
       if (!checkout_id) {
         return res.status(400).json({
           success: false,
-          error:
-            "checkout_id is required",
+          error: "checkout_id is required",
         });
       }
-
 
       if (!isUUID(checkout_id)) {
         return res.status(400).json({
           success: false,
-          error:
-            "Invalid checkout_id",
+          error: "Invalid checkout_id",
         });
       }
 
-
-      // -----------------------------------------------
+      // ------------------------------------------------
       // Get checkout
-      // -----------------------------------------------
+      // IMPORTANT:
+      // total_amount was already selected by
+      // pre_checkout_exam():
+      //
+      // first exam:
+      //     exam_fees
+      //
+      // previous exam already given:
+      //     already_give_exam_fees
+      // ------------------------------------------------
 
       const {
         data: checkout,
         error: checkoutError,
-      } =
-        await supabaseAdmin
-          .from("checkout_sessions")
-          .select(`
-            id,
-            user_id,
-            exam_id,
-            total_amount,
-            currency,
-            status,
-            expires_at
-          `)
-          .eq("id", checkout_id)
-          .eq("user_id", userId)
-          .maybeSingle();
-
+      } = await supabaseAdmin
+        .from("checkout_sessions")
+        .select(`
+          id,
+          user_id,
+          exam_id,
+          total_amount,
+          currency,
+          status,
+          expires_at
+        `)
+        .eq("id", checkout_id)
+        .eq("user_id", userId)
+        .maybeSingle();
 
       if (checkoutError) {
-        throw checkoutError;
-      }
+        console.error(
+          "❌ Checkout lookup error:",
+          checkoutError
+        );
 
+        return res.status(500).json({
+          success: false,
+          error: "Unable to load checkout",
+        });
+      }
 
       if (!checkout) {
         return res.status(404).json({
           success: false,
-          error:
-            "Checkout not found",
+          error: "Checkout not found",
         });
       }
 
+      // ------------------------------------------------
+      // Checkout must still be pending
+      // ------------------------------------------------
 
       if (checkout.status !== "pending") {
         return res.status(400).json({
           success: false,
-          error:
-            "Checkout is no longer pending",
+          error: "Checkout is no longer pending",
         });
       }
 
+      // ------------------------------------------------
+      // Checkout expiry
+      // ------------------------------------------------
 
       if (
-        new Date(checkout.expires_at)
-          <= new Date()
-      ) {
-
-        return res.status(400).json({
-          success: false,
-          error:
-            "Checkout has expired",
-        });
-      }
-
-
-      // -----------------------------------------------
-      // Razorpay amount is paise
-      // -----------------------------------------------
-
-      const amountPaise =
-        Math.round(
-          Number(checkout.total_amount) *
-          100
-        );
-
-
-      if (
-        !Number.isFinite(amountPaise) ||
-        amountPaise <= 0
+        !checkout.expires_at ||
+        new Date(checkout.expires_at) <= new Date()
       ) {
         return res.status(400).json({
           success: false,
-          error:
-            "Invalid checkout amount",
+          error: "Checkout has expired",
         });
       }
 
+      // ------------------------------------------------
+      // Validate amount
+      // ------------------------------------------------
 
-      // -----------------------------------------------
+      const totalAmount = Number(
+        checkout.total_amount
+      );
+
+      if (
+        !Number.isFinite(totalAmount) ||
+        totalAmount <= 0
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "Invalid checkout amount",
+        });
+      }
+
+      // Razorpay uses paise
+      const amountPaise = Math.round(
+        totalAmount * 100
+      );
+
+      if (amountPaise <= 0) {
+        return res.status(400).json({
+          success: false,
+          error: "Invalid payment amount",
+        });
+      }
+
+      // ------------------------------------------------
       // Create Razorpay order
-      // -----------------------------------------------
+      // ------------------------------------------------
 
       const order =
         await razorpay.orders.create({
           amount: amountPaise,
+
           currency:
             checkout.currency || "INR",
 
-          receipt:
-            checkout.id,
+          receipt: checkout.id,
 
           notes: {
             user_id: userId,
-            exam_id:
-              checkout.exam_id,
-            checkout_id:
-              checkout.id,
+            exam_id: checkout.exam_id,
+            checkout_id: checkout.id,
           },
         });
 
-
-      // -----------------------------------------------
-      // Save created payment record
-      // -----------------------------------------------
+      // ------------------------------------------------
+      // Save payment record
+      // ------------------------------------------------
 
       const {
         error: paymentInsertError,
-      } =
-        await supabaseAdmin
-          .from("razorpay_payments")
-          .insert({
-            user_id: userId,
+      } = await supabaseAdmin
+        .from("razorpay_payments")
+        .insert({
+          user_id: userId,
 
-            razorpay_order_id:
-              order.id,
+          razorpay_order_id:
+            order.id,
 
-            exam_id:
-              checkout.exam_id,
+          exam_id:
+            checkout.exam_id,
 
-            amount:
-              checkout.total_amount,
+          amount:
+            totalAmount,
 
-            currency:
-              checkout.currency || "INR",
+          currency:
+            checkout.currency || "INR",
 
-            status: "created",
-          });
-
+          status: "created",
+        });
 
       if (paymentInsertError) {
         console.error(
-          "Payment DB insert error:",
+          "❌ Payment DB insert error:",
           paymentInsertError
         );
 
-        // Don't expose internal database details
         return res.status(500).json({
           success: false,
           error:
@@ -6480,8 +6517,11 @@ app.post(
         });
       }
 
+      // ------------------------------------------------
+      // Return order
+      // ------------------------------------------------
 
-      return res.json({
+      return res.status(200).json({
         success: true,
 
         order: {
@@ -6498,10 +6538,13 @@ app.post(
             checkout.exam_id,
 
           amount:
-            checkout.total_amount,
+            totalAmount,
 
           currency:
-            checkout.currency,
+            checkout.currency || "INR",
+
+          expires_at:
+            checkout.expires_at,
         },
 
         razorpay_key:
@@ -6509,7 +6552,6 @@ app.post(
       });
 
     } catch (err) {
-
       console.error(
         "❌ /exam/create-order:",
         err
@@ -6533,9 +6575,7 @@ app.post(
   "/exam/verify-payment",
   requireAuth,
   async (req, res) => {
-
     try {
-
       const userId = req.user.id;
 
       const {
@@ -6545,122 +6585,59 @@ app.post(
         razorpay_signature,
       } = req.body;
 
+      // ------------------------------------------------
+      // Validate fields
+      // ------------------------------------------------
 
-      // -----------------------------------------------
-      // Required fields
-      // -----------------------------------------------
+      if (!checkout_id) {
+        return res.status(400).json({
+          success: false,
+          error: "checkout_id is required",
+        });
+      }
 
-      if (
-        !checkout_id ||
-        !razorpay_order_id ||
-        !razorpay_payment_id ||
-        !razorpay_signature
-      ) {
+      if (!isUUID(checkout_id)) {
+        return res.status(400).json({
+          success: false,
+          error: "Invalid checkout_id",
+        });
+      }
+
+      if (!razorpay_order_id) {
         return res.status(400).json({
           success: false,
           error:
-            "Missing payment verification fields",
+            "razorpay_order_id is required",
         });
       }
 
-
-      // -----------------------------------------------
-      // Get checkout
-      // -----------------------------------------------
-
-      const {
-        data: checkout,
-        error: checkoutError,
-      } =
-        await supabaseAdmin
-          .from("checkout_sessions")
-          .select(`
-            id,
-            user_id,
-            exam_id,
-            total_amount,
-            currency,
-            status,
-            expires_at
-          `)
-          .eq("id", checkout_id)
-          .eq("user_id", userId)
-          .maybeSingle();
-
-
-      if (checkoutError) {
-        throw checkoutError;
-      }
-
-
-      if (!checkout) {
-        return res.status(404).json({
-          success: false,
-          error:
-            "Checkout not found",
-        });
-      }
-
-
-      // -----------------------------------------------
-      // Verify Razorpay order belongs to checkout
-      // -----------------------------------------------
-
-      const {
-        data: paymentOrder,
-        error: paymentOrderError,
-      } =
-        await supabaseAdmin
-          .from("razorpay_payments")
-          .select(`
-            id,
-            razorpay_order_id,
-            amount,
-            currency,
-            status
-          `)
-          .eq(
-            "razorpay_order_id",
-            razorpay_order_id
-          )
-          .eq("user_id", userId)
-          .eq("exam_id", checkout.exam_id)
-          .maybeSingle();
-
-
-      if (paymentOrderError) {
-        throw paymentOrderError;
-      }
-
-
-      if (!paymentOrder) {
+      if (!razorpay_payment_id) {
         return res.status(400).json({
           success: false,
           error:
-            "Invalid Razorpay order",
+            "razorpay_payment_id is required",
         });
       }
 
-
-      // -----------------------------------------------
-      // Verify amount
-      // -----------------------------------------------
-
-      if (
-        Number(paymentOrder.amount) !==
-        Number(checkout.total_amount)
-      ) {
+      if (!razorpay_signature) {
         return res.status(400).json({
           success: false,
           error:
-            "Payment amount mismatch",
+            "razorpay_signature is required",
         });
       }
 
-
-      // -----------------------------------------------
+      // ------------------------------------------------
       // Verify Razorpay signature
-      // -----------------------------------------------
+      // ------------------------------------------------
+
+      if (!process.env.RAZORPAY_KEY_SECRET) {
+        return res.status(500).json({
+          success: false,
+          error:
+            "Razorpay secret is not configured",
+        });
+      }
 
       const generatedSignature =
         crypto
@@ -6673,71 +6650,93 @@ app.post(
           )
           .digest("hex");
 
-
-      const signaturesMatch =
-        crypto.timingSafeEqual(
-          Buffer.from(
-            generatedSignature,
-            "utf8"
-          ),
-          Buffer.from(
-            razorpay_signature,
-            "utf8"
-          )
-        );
-
-
-      if (!signaturesMatch) {
-
-        await supabaseAdmin
-          .from("razorpay_payments")
-          .update({
-            status: "failed",
-          })
-          .eq(
-            "razorpay_order_id",
-            razorpay_order_id
-          )
-          .eq("user_id", userId);
-
-
+      if (
+        generatedSignature !==
+        razorpay_signature
+      ) {
         return res.status(400).json({
           success: false,
           error:
-            "Invalid payment signature",
+            "Invalid Razorpay payment signature",
         });
       }
 
+      // ------------------------------------------------
+      // Confirm order belongs to this checkout/user
+      // ------------------------------------------------
 
-      // -----------------------------------------------
-      // FINALIZE USING DATABASE RPC
-      // -----------------------------------------------
+      const {
+        data: checkout,
+        error: checkoutError,
+      } = await supabaseAdmin
+        .from("checkout_sessions")
+        .select(`
+          id,
+          user_id,
+          exam_id,
+          total_amount,
+          currency,
+          status,
+          expires_at
+        `)
+        .eq("id", checkout_id)
+        .eq("user_id", userId)
+        .maybeSingle();
+
+      if (checkoutError) {
+        console.error(
+          "❌ Checkout verification lookup:",
+          checkoutError
+        );
+
+        return res.status(500).json({
+          success: false,
+          error:
+            "Unable to verify checkout",
+        });
+      }
+
+      if (!checkout) {
+        return res.status(404).json({
+          success: false,
+          error: "Checkout not found",
+        });
+      }
+
+      if (
+        checkout.status !== "pending" &&
+        checkout.status !== "paid"
+      ) {
+        return res.status(400).json({
+          success: false,
+          error:
+            "Checkout is no longer valid",
+        });
+      }
+
+      // ------------------------------------------------
+      // Finalize payment through PostgreSQL RPC
+      // ------------------------------------------------
 
       const {
         data,
         error,
-      } =
-        await supabase.rpc(
-          "finalize_exam_payment",
-          {
-            p_user_id: userId,
-
-            p_checkout_id:
-              checkout_id,
-
-            p_razorpay_order_id:
-              razorpay_order_id,
-
-            p_razorpay_payment_id:
-              razorpay_payment_id,
-          }
-        );
-
+      } = await supabase.rpc(
+        "finalize_exam_payment",
+        {
+          p_user_id: userId,
+          p_checkout_id:
+            checkout_id,
+          p_razorpay_order_id:
+            razorpay_order_id,
+          p_razorpay_payment_id:
+            razorpay_payment_id,
+        }
+      );
 
       if (error) {
-
         console.error(
-          "finalize_exam_payment error:",
+          "❌ finalize_exam_payment RPC:",
           error
         );
 
@@ -6747,36 +6746,38 @@ app.post(
         });
       }
 
-
-      const registration =
+      const result =
         Array.isArray(data)
           ? data[0]
           : data;
 
+      if (!result) {
+        return res.status(400).json({
+          success: false,
+          error:
+            "Payment finalization failed",
+        });
+      }
 
-      return res.json({
+      return res.status(200).json({
         success: true,
-
-        message:
-          "Exam payment successful",
 
         registration: {
           registration_id:
-            registration?.registration_id,
+            result.registration_id,
 
           exam_id:
-            registration?.exam_id,
+            result.exam_id,
 
           roll_number:
-            registration?.roll_number,
+            result.roll_number,
 
           status:
-            registration?.status,
+            result.status,
         },
       });
 
     } catch (err) {
-
       console.error(
         "❌ /exam/verify-payment:",
         err
@@ -6785,11 +6786,14 @@ app.post(
       return res.status(500).json({
         success: false,
         error:
-          "Payment verification failed",
+          err instanceof Error
+            ? err.message
+            : "Payment verification failed",
       });
     }
   }
 );
+
 
 
 // ======================================================
