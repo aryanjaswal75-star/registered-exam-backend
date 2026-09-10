@@ -6571,11 +6571,52 @@ app.post(
 // VERIFY + FINALIZE EXAM PAYMENT
 // ======================================================
 
+// ======================================================
+// VERIFY + FINALIZE EXAM PAYMENT
+//
+// IMPORTANT:
+//
+// Checkout expiry does NOT invalidate a payment.
+//
+// Example:
+//
+// 10:00  checkout created
+// 10:05  Razorpay order created
+// 10:12  checkout expires
+// 10:14  user completes payment
+// 10:15  this endpoint is called
+//
+// If the Razorpay payment is captured and belongs to
+// this checkout, the registration is CONFIRMED.
+//
+// ======================================================
+
 app.post(
   "/exam/verify-payment",
   requireAuth,
   async (req, res) => {
     try {
+      // ==================================================
+      // RAZORPAY CONFIG
+      // ==================================================
+
+      if (!razorpay) {
+        return res.status(503).json({
+          success: false,
+          code: "RAZORPAY_NOT_CONFIGURED",
+          error: "Razorpay is not configured",
+        });
+      }
+
+      if (!process.env.RAZORPAY_KEY_SECRET) {
+        return res.status(500).json({
+          success: false,
+          code: "RAZORPAY_SECRET_NOT_CONFIGURED",
+          error:
+            "Razorpay secret is not configured",
+        });
+      }
+
       const userId = req.user.id;
 
       const {
@@ -6585,13 +6626,14 @@ app.post(
         razorpay_signature,
       } = req.body;
 
-      // ------------------------------------------------
-      // Validate fields
-      // ------------------------------------------------
+      // ==================================================
+      // 1. VALIDATE REQUEST
+      // ==================================================
 
       if (!checkout_id) {
         return res.status(400).json({
           success: false,
+          code: "CHECKOUT_ID_REQUIRED",
           error: "checkout_id is required",
         });
       }
@@ -6599,71 +6641,52 @@ app.post(
       if (!isUUID(checkout_id)) {
         return res.status(400).json({
           success: false,
+          code: "INVALID_CHECKOUT_ID",
           error: "Invalid checkout_id",
         });
       }
 
-      if (!razorpay_order_id) {
+      if (
+        typeof razorpay_order_id !== "string" ||
+        !razorpay_order_id.trim()
+      ) {
         return res.status(400).json({
           success: false,
+          code: "ORDER_ID_REQUIRED",
           error:
             "razorpay_order_id is required",
         });
       }
 
-      if (!razorpay_payment_id) {
+      if (
+        typeof razorpay_payment_id !== "string" ||
+        !razorpay_payment_id.trim()
+      ) {
         return res.status(400).json({
           success: false,
+          code: "PAYMENT_ID_REQUIRED",
           error:
             "razorpay_payment_id is required",
         });
       }
 
-      if (!razorpay_signature) {
+      if (
+        typeof razorpay_signature !== "string" ||
+        !razorpay_signature.trim()
+      ) {
         return res.status(400).json({
           success: false,
+          code: "SIGNATURE_REQUIRED",
           error:
             "razorpay_signature is required",
         });
       }
 
-      // ------------------------------------------------
-      // Verify Razorpay signature
-      // ------------------------------------------------
-
-      if (!process.env.RAZORPAY_KEY_SECRET) {
-        return res.status(500).json({
-          success: false,
-          error:
-            "Razorpay secret is not configured",
-        });
-      }
-
-      const generatedSignature =
-        crypto
-          .createHmac(
-            "sha256",
-            process.env.RAZORPAY_KEY_SECRET
-          )
-          .update(
-            `${razorpay_order_id}|${razorpay_payment_id}`
-          )
-          .digest("hex");
-
-      if (
-        generatedSignature !==
-        razorpay_signature
-      ) {
-        return res.status(400).json({
-          success: false,
-          error:
-            "Invalid Razorpay payment signature",
-        });
-      }
-
-      // ------------------------------------------------
-      // Confirm order belongs to this checkout/user
-      // ------------------------------------------------
+      // ==================================================
+      // 2. LOAD CHECKOUT
+      //
+      // User can only access their own checkout.
+      // ==================================================
 
       const {
         data: checkout,
@@ -6685,12 +6708,13 @@ app.post(
 
       if (checkoutError) {
         console.error(
-          "❌ Checkout verification lookup:",
+          "❌ Checkout lookup error:",
           checkoutError
         );
 
         return res.status(500).json({
           success: false,
+          code: "CHECKOUT_LOOKUP_FAILED",
           error:
             "Unable to verify checkout",
         });
@@ -6699,36 +6723,533 @@ app.post(
       if (!checkout) {
         return res.status(404).json({
           success: false,
+          code: "CHECKOUT_NOT_FOUND",
           error: "Checkout not found",
         });
       }
 
-      if (
-        checkout.status !== "pending" &&
-        checkout.status !== "paid"
-      ) {
-        return res.status(400).json({
+      // ==================================================
+      // IMPORTANT:
+      //
+      // DO NOT reject because checkout.expires_at has
+      // passed.
+      //
+      // An already-created Razorpay order may still be
+      // successfully paid after checkout expiry.
+      // ==================================================
+
+      const checkoutExpired =
+        !checkout.expires_at ||
+        new Date(checkout.expires_at) <=
+          new Date();
+
+      if (checkoutExpired) {
+        console.warn(
+          "⚠️ Checkout expired but payment verification is continuing",
+          {
+            checkout_id,
+            user_id: userId,
+            exam_id: checkout.exam_id,
+            expires_at: checkout.expires_at,
+            razorpay_order_id,
+            razorpay_payment_id,
+          }
+        );
+      }
+
+      // ==================================================
+      // 3. FIND LOCAL PAYMENT RECORD
+      //
+      // The Razorpay order must have been created by
+      // OUR server for this checkout/user.
+      // ==================================================
+
+      const {
+        data: paymentRecord,
+        error: paymentLookupError,
+      } = await supabaseAdmin
+        .from("razorpay_payments")
+        .select(`
+          id,
+          checkout_id,
+          user_id,
+          exam_id,
+          razorpay_order_id,
+          razorpay_payment_id,
+          amount,
+          currency,
+          status,
+          registration_id
+        `)
+        .eq("checkout_id", checkout_id)
+        .eq("user_id", userId)
+        .eq(
+          "razorpay_order_id",
+          razorpay_order_id
+        )
+        .maybeSingle();
+
+      if (paymentLookupError) {
+        console.error(
+          "❌ Payment lookup error:",
+          paymentLookupError
+        );
+
+        return res.status(500).json({
           success: false,
+          code: "PAYMENT_LOOKUP_FAILED",
           error:
-            "Checkout is no longer valid",
+            "Unable to verify payment record",
         });
       }
 
-      // ------------------------------------------------
-      // Finalize payment through PostgreSQL RPC
-      // ------------------------------------------------
+      if (!paymentRecord) {
+        return res.status(400).json({
+          success: false,
+          code: "PAYMENT_NOT_LINKED_TO_CHECKOUT",
+          error:
+            "This Razorpay order does not belong to this checkout",
+        });
+      }
+
+      // ==================================================
+      // 4. VERIFY LOCAL OWNERSHIP
+      // ==================================================
+
+      if (
+        paymentRecord.user_id !== userId
+      ) {
+        return res.status(403).json({
+          success: false,
+          code: "PAYMENT_USER_MISMATCH",
+          error:
+            "Payment does not belong to this user",
+        });
+      }
+
+      if (
+        paymentRecord.checkout_id !==
+        checkout.id
+      ) {
+        return res.status(400).json({
+          success: false,
+          code: "PAYMENT_CHECKOUT_MISMATCH",
+          error:
+            "Payment does not belong to this checkout",
+        });
+      }
+
+      if (
+        paymentRecord.exam_id !==
+        checkout.exam_id
+      ) {
+        return res.status(400).json({
+          success: false,
+          code: "PAYMENT_EXAM_MISMATCH",
+          error:
+            "Payment examination does not match checkout",
+        });
+      }
+
+      // ==================================================
+      // 5. VERIFY PAYMENT ID
+      //
+      // If a payment ID was already saved, it must be the
+      // same payment.
+      // ==================================================
+
+      if (
+        paymentRecord.razorpay_payment_id &&
+        paymentRecord.razorpay_payment_id !==
+          razorpay_payment_id
+      ) {
+        return res.status(400).json({
+          success: false,
+          code: "PAYMENT_ID_MISMATCH",
+          error:
+            "Payment ID does not match this payment order",
+        });
+      }
+
+      // ==================================================
+      // 6. VERIFY RAZORPAY SIGNATURE
+      // ==================================================
+
+      const generatedSignature =
+        crypto
+          .createHmac(
+            "sha256",
+            process.env.RAZORPAY_KEY_SECRET
+          )
+          .update(
+            `${razorpay_order_id}|${razorpay_payment_id}`
+          )
+          .digest("hex");
+
+      let signatureValid = false;
+
+      try {
+        const generatedBuffer =
+          Buffer.from(
+            generatedSignature,
+            "utf8"
+          );
+
+        const receivedBuffer =
+          Buffer.from(
+            razorpay_signature,
+            "utf8"
+          );
+
+        if (
+          generatedBuffer.length ===
+          receivedBuffer.length
+        ) {
+          signatureValid =
+            crypto.timingSafeEqual(
+              generatedBuffer,
+              receivedBuffer
+            );
+        }
+      } catch {
+        signatureValid = false;
+      }
+
+      if (!signatureValid) {
+        return res.status(400).json({
+          success: false,
+          code: "INVALID_SIGNATURE",
+          error:
+            "Invalid Razorpay payment signature",
+        });
+      }
+
+      // ==================================================
+      // 7. FETCH ACTUAL RAZORPAY ORDER
+      // ==================================================
+
+      let razorpayOrder;
+
+      try {
+        razorpayOrder =
+          await razorpay.orders.fetch(
+            razorpay_order_id
+          );
+      } catch (err) {
+        console.error(
+          "❌ Razorpay order fetch error:",
+          err
+        );
+
+        return res.status(400).json({
+          success: false,
+          code: "RAZORPAY_ORDER_NOT_FOUND",
+          error:
+            "Unable to verify Razorpay order",
+        });
+      }
+
+      if (
+        !razorpayOrder ||
+        razorpayOrder.id !==
+          razorpay_order_id
+      ) {
+        return res.status(400).json({
+          success: false,
+          code: "ORDER_VERIFICATION_FAILED",
+          error:
+            "Razorpay order verification failed",
+        });
+      }
+
+      // ==================================================
+      // 8. VERIFY RAZORPAY ORDER NOTES
+      //
+      // Your create-order endpoint should create:
+      //
+      // notes: {
+      //   user_id,
+      //   exam_id,
+      //   checkout_id
+      // }
+      // ==================================================
+
+      const notes =
+        razorpayOrder.notes || {};
+
+      if (
+        notes.checkout_id &&
+        notes.checkout_id !==
+          checkout_id
+      ) {
+        return res.status(400).json({
+          success: false,
+          code: "ORDER_CHECKOUT_MISMATCH",
+          error:
+            "Razorpay order does not belong to this checkout",
+        });
+      }
+
+      if (
+        notes.user_id &&
+        notes.user_id !==
+          userId
+      ) {
+        return res.status(403).json({
+          success: false,
+          code: "ORDER_USER_MISMATCH",
+          error:
+            "Razorpay order does not belong to this user",
+        });
+      }
+
+      if (
+        notes.exam_id &&
+        notes.exam_id !==
+          checkout.exam_id
+      ) {
+        return res.status(400).json({
+          success: false,
+          code: "ORDER_EXAM_MISMATCH",
+          error:
+            "Razorpay order does not belong to this examination",
+        });
+      }
+
+      // ==================================================
+      // 9. VERIFY ORDER AMOUNT
+      // ==================================================
+
+      const checkoutAmount =
+        Number(checkout.total_amount);
+
+      if (
+        !Number.isFinite(checkoutAmount) ||
+        checkoutAmount <= 0
+      ) {
+        return res.status(400).json({
+          success: false,
+          code: "INVALID_CHECKOUT_AMOUNT",
+          error:
+            "Invalid checkout amount",
+        });
+      }
+
+      const expectedAmountPaise =
+        Math.round(
+          checkoutAmount * 100
+        );
+
+      if (
+        Number(razorpayOrder.amount) !==
+        expectedAmountPaise
+      ) {
+        return res.status(400).json({
+          success: false,
+          code: "ORDER_AMOUNT_MISMATCH",
+          error:
+            "Razorpay order amount does not match checkout",
+        });
+      }
+
+      // ==================================================
+      // 10. VERIFY ORDER CURRENCY
+      // ==================================================
+
+      const checkoutCurrency =
+        checkout.currency || "INR";
+
+      if (
+        razorpayOrder.currency !==
+        checkoutCurrency
+      ) {
+        return res.status(400).json({
+          success: false,
+          code: "ORDER_CURRENCY_MISMATCH",
+          error:
+            "Razorpay order currency does not match checkout",
+        });
+      }
+
+      // ==================================================
+      // 11. FETCH ACTUAL RAZORPAY PAYMENT
+      // ==================================================
+
+      let razorpayPayment;
+
+      try {
+        razorpayPayment =
+          await razorpay.payments.fetch(
+            razorpay_payment_id
+          );
+      } catch (err) {
+        console.error(
+          "❌ Razorpay payment fetch error:",
+          err
+        );
+
+        return res.status(400).json({
+          success: false,
+          code: "RAZORPAY_PAYMENT_NOT_FOUND",
+          error:
+            "Unable to verify Razorpay payment",
+        });
+      }
+
+      if (
+        !razorpayPayment ||
+        razorpayPayment.id !==
+          razorpay_payment_id
+      ) {
+        return res.status(400).json({
+          success: false,
+          code: "PAYMENT_VERIFICATION_FAILED",
+          error:
+            "Razorpay payment verification failed",
+        });
+      }
+
+      // ==================================================
+      // 12. PAYMENT MUST BELONG TO THIS ORDER
+      // ==================================================
+
+      if (
+        razorpayPayment.order_id !==
+        razorpay_order_id
+      ) {
+        return res.status(400).json({
+          success: false,
+          code: "PAYMENT_ORDER_MISMATCH",
+          error:
+            "Payment does not belong to this Razorpay order",
+        });
+      }
+
+      // ==================================================
+      // 13. VERIFY PAYMENT AMOUNT
+      // ==================================================
+
+      if (
+        Number(razorpayPayment.amount) !==
+        expectedAmountPaise
+      ) {
+        return res.status(400).json({
+          success: false,
+          code: "PAYMENT_AMOUNT_MISMATCH",
+          error:
+            "Payment amount does not match checkout",
+        });
+      }
+
+      // ==================================================
+      // 14. VERIFY PAYMENT CURRENCY
+      // ==================================================
+
+      if (
+        razorpayPayment.currency !==
+        checkoutCurrency
+      ) {
+        return res.status(400).json({
+          success: false,
+          code: "PAYMENT_CURRENCY_MISMATCH",
+          error:
+            "Payment currency does not match checkout",
+        });
+      }
+
+      // ==================================================
+      // 15. ONLY CAPTURED PAYMENT CAN REGISTER
+      //
+      // THIS is the decision point.
+      //
+      // Checkout expiration does not matter here.
+      // ==================================================
+
+      if (
+        razorpayPayment.status !==
+        "captured"
+      ) {
+        return res.status(400).json({
+          success: false,
+          code: "PAYMENT_NOT_CAPTURED",
+          error:
+            "Payment has not been captured",
+          payment_status:
+            razorpayPayment.status,
+        });
+      }
+
+      // ==================================================
+      // 16. SAVE VERIFIED PAYMENT ID
+      // ==================================================
+
+      const {
+        error: paymentUpdateError,
+      } = await supabaseAdmin
+        .from("razorpay_payments")
+        .update({
+          razorpay_payment_id:
+            razorpay_payment_id,
+
+          status:
+            "paid",
+
+          updated_at:
+            new Date().toISOString(),
+        })
+        .eq(
+          "id",
+          paymentRecord.id
+        )
+        .eq(
+          "user_id",
+          userId
+        );
+
+      if (paymentUpdateError) {
+        console.error(
+          "❌ Payment update error:",
+          paymentUpdateError
+        );
+
+        return res.status(500).json({
+          success: false,
+          code: "PAYMENT_UPDATE_FAILED",
+          error:
+            "Unable to save verified payment",
+        });
+      }
+
+      // ==================================================
+      // 17. FINALIZE REGISTRATION
+      //
+      // IMPORTANT:
+      //
+      // The RPC MUST NOT reject because expires_at passed.
+      //
+      // It should:
+      //   - verify checkout/order/payment relationship
+      //   - find existing registration
+      //   - make registration registered
+      //   - mark checkout paid
+      //   - be idempotent
+      // ==================================================
 
       const {
         data,
         error,
-      } = await supabase.rpc(
+      } = await supabaseAdmin.rpc(
         "finalize_exam_payment",
         {
-          p_user_id: userId,
+          p_user_id:
+            userId,
+
           p_checkout_id:
             checkout_id,
+
           p_razorpay_order_id:
             razorpay_order_id,
+
           p_razorpay_payment_id:
             razorpay_payment_id,
         }
@@ -6736,15 +7257,23 @@ app.post(
 
       if (error) {
         console.error(
-          "❌ finalize_exam_payment RPC:",
+          "❌ finalize_exam_payment RPC error:",
           error
         );
 
         return res.status(400).json({
           success: false,
-          error: error.message,
+          code:
+            "PAYMENT_FINALIZATION_FAILED",
+          error:
+            error.message ||
+            "Payment finalization failed",
         });
       }
+
+      // ==================================================
+      // 18. NORMALIZE RPC RESPONSE
+      // ==================================================
 
       const result =
         Array.isArray(data)
@@ -6754,13 +7283,52 @@ app.post(
       if (!result) {
         return res.status(400).json({
           success: false,
+          code:
+            "EMPTY_FINALIZATION_RESULT",
           error:
-            "Payment finalization failed",
+            "Payment finalization returned no registration",
         });
       }
 
+      // ==================================================
+      // 19. SUCCESS
+      // ==================================================
+
       return res.status(200).json({
         success: true,
+
+        message:
+          checkoutExpired
+            ? "Payment was captured after checkout expiry and has been successfully verified."
+            : "Payment verified successfully.",
+
+        payment: {
+          payment_id:
+            razorpay_payment_id,
+
+          order_id:
+            razorpay_order_id,
+
+          status:
+            "captured",
+
+          captured_after_checkout_expiry:
+            checkoutExpired,
+        },
+
+        checkout: {
+          checkout_id:
+            checkout.id,
+
+          exam_id:
+            checkout.exam_id,
+
+          expired:
+            checkoutExpired,
+
+          status:
+            "paid",
+        },
 
         registration: {
           registration_id:
@@ -6785,6 +7353,8 @@ app.post(
 
       return res.status(500).json({
         success: false,
+        code:
+          "PAYMENT_VERIFICATION_FAILED",
         error:
           err instanceof Error
             ? err.message
@@ -6793,6 +7363,7 @@ app.post(
     }
   }
 );
+
 
 
 
