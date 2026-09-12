@@ -7767,8 +7767,20 @@ app.post(
   requireAdminHierarchy(["admin", "subadmin"]),
   uploadResultPdf.single("pdf"),
   async (req, res) => {
+    let uploadedPath = null;
+
     try {
       const { examId } = req.params;
+
+      console.log("========================================");
+      console.log("RESULT PDF UPLOAD START");
+      console.log("Exam ID:", examId);
+      console.log("User ID:", req.user?.id);
+      console.log("========================================");
+
+      // --------------------------------------------------
+      // VALIDATE EXAM ID
+      // --------------------------------------------------
 
       if (!isUUID(examId)) {
         return res.status(400).json({
@@ -7777,6 +7789,10 @@ app.post(
         });
       }
 
+      // --------------------------------------------------
+      // VALIDATE FILE
+      // --------------------------------------------------
+
       if (!req.file) {
         return res.status(400).json({
           success: false,
@@ -7784,19 +7800,51 @@ app.post(
         });
       }
 
+      console.log("PDF received");
+      console.log("Original name:", req.file.originalname);
+      console.log("MIME type:", req.file.mimetype);
+      console.log("Size bytes:", req.file.size);
+
+      // --------------------------------------------------
+      // CHECK MIME
+      // --------------------------------------------------
+
+      if (
+        req.file.mimetype !== "application/pdf"
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "Only PDF files are allowed",
+        });
+      }
+
       // --------------------------------------------------
       // CHECK EXAM EXISTS
       // --------------------------------------------------
 
-      const { data: exam, error: examError } =
-        await supabaseAdmin
-          .from("exams")
-          .select("id, title")
-          .eq("id", examId)
-          .maybeSingle();
+      console.log("Checking exam...");
+
+      const {
+        data: exam,
+        error: examError,
+      } = await supabaseAdmin
+        .from("exams")
+        .select("id, title")
+        .eq("id", examId)
+        .maybeSingle();
 
       if (examError) {
-        throw examError;
+        console.error(
+          "EXAM QUERY ERROR:",
+          examError
+        );
+
+        throw new Error(
+          `Exam query failed: ${
+            examError.message ||
+            JSON.stringify(examError)
+          }`
+        );
       }
 
       if (!exam) {
@@ -7806,87 +7854,183 @@ app.post(
         });
       }
 
+      console.log(
+        "Exam found:",
+        exam.title
+      );
+
       // --------------------------------------------------
-      // STORAGE PATH
+      // STORAGE
       // --------------------------------------------------
 
-      const bucket = "exam-results";
+      const bucket =
+        "exam-results";
 
       const fileName =
         `${examId}/result-${Date.now()}.pdf`;
 
-      // --------------------------------------------------
-      // UPLOAD PDF TO SUPABASE STORAGE
-      // --------------------------------------------------
+      console.log(
+        "Uploading to storage:",
+        bucket,
+        fileName
+      );
 
-      const { error: uploadError } =
-        await supabaseAdmin.storage
-          .from(bucket)
-          .upload(
-            fileName,
-            req.file.buffer,
-            {
-              contentType: "application/pdf",
-              upsert: false,
-            }
-          );
+      const {
+        error: uploadError,
+      } = await supabaseAdmin.storage
+        .from(bucket)
+        .upload(
+          fileName,
+          req.file.buffer,
+          {
+            contentType:
+              "application/pdf",
+            upsert: false,
+          }
+        );
 
       if (uploadError) {
-        throw uploadError;
+        console.error(
+          "STORAGE UPLOAD ERROR:",
+          uploadError
+        );
+
+        throw new Error(
+          `Storage upload failed: ${
+            uploadError.message ||
+            JSON.stringify(uploadError)
+          }`
+        );
       }
 
+      uploadedPath =
+        fileName;
+
+      console.log(
+        "Storage upload successful"
+      );
+
       // --------------------------------------------------
-      // SAVE ONLY PDF INFORMATION
+      // DATABASE INSERT
       // --------------------------------------------------
 
-      const { data: resultUpload, error: dbError } =
-        await supabaseAdmin
-          .from("exam_result_uploads")
-          .insert({
-            exam_id: examId,
-            pdf_path: fileName,
-            pdf_file_name: req.file.originalname,
-            pdf_size_bytes: req.file.size,
-            extraction_status: "pending",
-            uploaded_by: req.user.id,
-          })
-          .select(`
-            id,
-            exam_id,
-            pdf_path,
-            pdf_file_name,
-            pdf_size_bytes,
-            extraction_status,
-            uploaded_by,
-            created_at
-          `)
-          .single();
+      console.log(
+        "Inserting exam_result_uploads..."
+      );
+
+      const {
+        data: resultUpload,
+        error: dbError,
+      } = await supabaseAdmin
+        .from(
+          "exam_result_uploads"
+        )
+        .insert({
+          exam_id: examId,
+
+          pdf_path:
+            fileName,
+
+          pdf_file_name:
+            req.file.originalname,
+
+          pdf_size_bytes:
+            req.file.size,
+
+          extraction_status:
+            "pending",
+
+          uploaded_by:
+            req.user.id,
+        })
+        .select(`
+          id,
+          exam_id,
+          pdf_path,
+          pdf_file_name,
+          pdf_size_bytes,
+          extraction_status,
+          uploaded_by,
+          created_at
+        `)
+        .single();
 
       if (dbError) {
-        // Delete uploaded PDF if DB insert fails
+        console.error(
+          "DATABASE INSERT ERROR:",
+          dbError
+        );
+
+        // Cleanup storage
+        console.log(
+          "Deleting uploaded PDF..."
+        );
+
         await supabaseAdmin.storage
           .from(bucket)
-          .remove([fileName]);
+          .remove([
+            fileName,
+          ]);
 
-        throw dbError;
+        uploadedPath = null;
+
+        throw new Error(
+          `Database insert failed: ${
+            dbError.message ||
+            JSON.stringify(dbError)
+          }`
+        );
       }
 
-      return res.json({
-        success: true,
-        message: "Result PDF uploaded successfully",
+      console.log(
+        "Database insert successful:",
+        resultUpload?.id
+      );
 
-        result_upload: resultUpload,
+      // --------------------------------------------------
+      // SUCCESS
+      // --------------------------------------------------
+
+      return res.status(200).json({
+        success: true,
+        message:
+          "Result PDF uploaded successfully",
+
+        result_upload:
+          resultUpload,
       });
 
     } catch (err) {
       console.error(
-        "❌ Upload result PDF:",
+        "❌ RESULT PDF UPLOAD FAILED"
+      );
+
+      console.error(
+        "Error:",
         err
+      );
+
+      console.error(
+        "Message:",
+        err?.message
+      );
+
+      console.error(
+        "Stack:",
+        err?.stack
       );
 
       return res.status(500).json({
         success: false,
-        error: err.message || "Failed to upload result PDF",
+
+        error:
+          err?.message ||
+          "Failed to upload result PDF",
+
+        stage:
+          uploadedPath
+            ? "database"
+            : "storage_or_validation",
       });
     }
   }
