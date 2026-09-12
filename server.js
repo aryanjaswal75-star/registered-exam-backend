@@ -507,19 +507,7 @@ const upload = multer({
   limits: { fileSize: 200 * 1024 * 1024 }, // max 200MB per chunk
 });
 
-app.use((req, res, next) => {
-  const contentType = req.headers["content-type"] || "";
 
-  // Don't parse profile image here
-  if (
-    contentType.startsWith("multipart/form-data") &&
-    req.path !== "/users/profile-image"
-  ) {
-    return upload.none()(req, res, next);
-  }
-
-  next();
-});
 // Multer setup for profile image (max 500 KB)
 const uploadProfile = multer({
   storage: multer.memoryStorage(),
