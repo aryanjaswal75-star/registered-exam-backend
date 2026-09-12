@@ -34,44 +34,30 @@ const pool = new Pool({
 // ======================================================
 // RESULT PDF UPLOAD
 // ======================================================
-
 const uploadResultPdf = multer({
   storage: multer.memoryStorage(),
-
   limits: {
     fileSize: 50 * 1024 * 1024,
     files: 1,
   },
-
   fileFilter: (req, file, cb) => {
-    const isPdfMime =
-      file.mimetype === "application/pdf";
+    const isPdf =
+      file.mimetype === "application/pdf" ||
+      file.originalname.toLowerCase().endsWith(".pdf");
 
-    const isPdfExtension =
-      file.originalname
-        .toLowerCase()
-        .endsWith(".pdf");
-
-    if (!isPdfMime && !isPdfExtension) {
-      return cb(
-        new Error("Only PDF files are allowed")
-      );
+    if (!isPdf) {
+      return cb(new Error("Only PDF files are allowed"));
     }
 
     cb(null, true);
   },
 });
-// ======================================================
-// PDF UPLOAD
-// ======================================================
 
 const uploadPdf = multer({
   storage: multer.memoryStorage(),
-
   limits: {
-    fileSize: 50 * 1024 * 1024, // 50 MB
+    fileSize: 50 * 1024 * 1024,
   },
-
   fileFilter: (req, file, cb) => {
     if (file.mimetype === "application/pdf") {
       cb(null, true);
@@ -80,7 +66,6 @@ const uploadPdf = multer({
     }
   },
 });
-
 // ======================================================
 // NORMALIZE EMAIL / PHONE
 // ======================================================
