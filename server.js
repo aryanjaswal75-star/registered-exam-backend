@@ -7760,12 +7760,22 @@ app.get(
 // ======================================================
 // ADMIN / SUBADMIN UPLOAD EXAM RESULT PDF
 // ======================================================
+// ======================================================
+// ADMIN / SUBADMIN UPLOAD EXAM RESULT PDF
+// ======================================================
 
 app.post(
   "/admin/exams/:examId/result-pdf",
+
   requireAuth,
-  requireAdminHierarchy(["admin", "subadmin"]),
+
+  requireAdminHierarchy([
+    "admin",
+    "subadmin",
+  ]),
+
   uploadResultPdf.single("pdf"),
+
   async (req, res) => {
     let uploadedPath = null;
 
@@ -7778,9 +7788,9 @@ app.post(
       console.log("User ID:", req.user?.id);
       console.log("========================================");
 
-      // --------------------------------------------------
+      // ==================================================
       // VALIDATE EXAM ID
-      // --------------------------------------------------
+      // ==================================================
 
       if (!isUUID(examId)) {
         return res.status(400).json({
@@ -7789,9 +7799,9 @@ app.post(
         });
       }
 
-      // --------------------------------------------------
+      // ==================================================
       // VALIDATE FILE
-      // --------------------------------------------------
+      // ==================================================
 
       if (!req.file) {
         return res.status(400).json({
@@ -7801,13 +7811,22 @@ app.post(
       }
 
       console.log("PDF received");
-      console.log("Original name:", req.file.originalname);
-      console.log("MIME type:", req.file.mimetype);
-      console.log("Size bytes:", req.file.size);
+      console.log(
+        "Original name:",
+        req.file.originalname
+      );
+      console.log(
+        "MIME type:",
+        req.file.mimetype
+      );
+      console.log(
+        "Size bytes:",
+        req.file.size
+      );
 
-      // --------------------------------------------------
-      // CHECK MIME
-      // --------------------------------------------------
+      // ==================================================
+      // PDF MIME VALIDATION
+      // ==================================================
 
       if (
         req.file.mimetype !== "application/pdf"
@@ -7818,20 +7837,38 @@ app.post(
         });
       }
 
-      // --------------------------------------------------
-      // CHECK EXAM EXISTS
-      // --------------------------------------------------
+      // ==================================================
+      // PDF SIZE VALIDATION
+      // ==================================================
 
-      console.log("Checking exam...");
+      const MAX_PDF_SIZE =
+        50 * 1024 * 1024;
+
+      if (req.file.size > MAX_PDF_SIZE) {
+        return res.status(400).json({
+          success: false,
+          error:
+            "PDF file must not exceed 50 MB",
+        });
+      }
+
+      // ==================================================
+      // CHECK EXAM
+      // ==================================================
+
+      console.log(
+        "Checking exam..."
+      );
 
       const {
         data: exam,
         error: examError,
-      } = await supabaseAdmin
-        .from("exams")
-        .select("id, title")
-        .eq("id", examId)
-        .maybeSingle();
+      } =
+        await supabaseAdmin
+          .from("exams")
+          .select("id, title")
+          .eq("id", examId)
+          .maybeSingle();
 
       if (examError) {
         console.error(
@@ -7839,12 +7876,12 @@ app.post(
           examError
         );
 
-        throw new Error(
-          `Exam query failed: ${
-            examError.message ||
-            JSON.stringify(examError)
-          }`
-        );
+        return res.status(500).json({
+          success: false,
+          error:
+            `Exam query failed: ${examError.message}`,
+          stage: "exam_query",
+        });
       }
 
       if (!exam) {
@@ -7859,9 +7896,9 @@ app.post(
         exam.title
       );
 
-      // --------------------------------------------------
+      // ==================================================
       // STORAGE
-      // --------------------------------------------------
+      // ==================================================
 
       const bucket =
         "exam-results";
@@ -7876,18 +7913,21 @@ app.post(
       );
 
       const {
+        data: storageData,
         error: uploadError,
-      } = await supabaseAdmin.storage
-        .from(bucket)
-        .upload(
-          fileName,
-          req.file.buffer,
-          {
-            contentType:
-              "application/pdf",
-            upsert: false,
-          }
-        );
+      } =
+        await supabaseAdmin.storage
+          .from(bucket)
+          .upload(
+            fileName,
+            req.file.buffer,
+            {
+              contentType:
+                "application/pdf",
+
+              upsert: false,
+            }
+          );
 
       if (uploadError) {
         console.error(
@@ -7895,24 +7935,25 @@ app.post(
           uploadError
         );
 
-        throw new Error(
-          `Storage upload failed: ${
-            uploadError.message ||
-            JSON.stringify(uploadError)
-          }`
-        );
+        return res.status(500).json({
+          success: false,
+          error:
+            `Storage upload failed: ${uploadError.message}`,
+          stage: "storage",
+        });
       }
 
       uploadedPath =
         fileName;
 
       console.log(
-        "Storage upload successful"
+        "Storage upload successful:",
+        storageData
       );
 
-      // --------------------------------------------------
-      // DATABASE INSERT
-      // --------------------------------------------------
+      // ==================================================
+      // DATABASE RECORD
+      // ==================================================
 
       console.log(
         "Inserting exam_result_uploads..."
@@ -7921,39 +7962,40 @@ app.post(
       const {
         data: resultUpload,
         error: dbError,
-      } = await supabaseAdmin
-        .from(
-          "exam_result_uploads"
-        )
-        .insert({
-          exam_id: examId,
+      } =
+        await supabaseAdmin
+          .from(
+            "exam_result_uploads"
+          )
+          .insert({
+            exam_id: examId,
 
-          pdf_path:
-            fileName,
+            pdf_path:
+              fileName,
 
-          pdf_file_name:
-            req.file.originalname,
+            pdf_file_name:
+              req.file.originalname,
 
-          pdf_size_bytes:
-            req.file.size,
+            pdf_size_bytes:
+              req.file.size,
 
-          extraction_status:
-            "pending",
+            extraction_status:
+              "pending",
 
-          uploaded_by:
-            req.user.id,
-        })
-        .select(`
-          id,
-          exam_id,
-          pdf_path,
-          pdf_file_name,
-          pdf_size_bytes,
-          extraction_status,
-          uploaded_by,
-          created_at
-        `)
-        .single();
+            uploaded_by:
+              req.user.id,
+          })
+          .select(`
+            id,
+            exam_id,
+            pdf_path,
+            pdf_file_name,
+            pdf_size_bytes,
+            extraction_status,
+            uploaded_by,
+            created_at
+          `)
+          .single();
 
       if (dbError) {
         console.error(
@@ -7961,38 +8003,49 @@ app.post(
           dbError
         );
 
-        // Cleanup storage
-        console.log(
-          "Deleting uploaded PDF..."
-        );
+        // ==================================================
+        // STORAGE CLEANUP
+        // ==================================================
 
-        await supabaseAdmin.storage
-          .from(bucket)
-          .remove([
-            fileName,
-          ]);
+        const {
+          error: cleanupError,
+        } =
+          await supabaseAdmin.storage
+            .from(bucket)
+            .remove([
+              fileName,
+            ]);
 
-        uploadedPath = null;
+        if (cleanupError) {
+          console.error(
+            "STORAGE CLEANUP ERROR:",
+            cleanupError
+          );
+        }
 
-        throw new Error(
-          `Database insert failed: ${
-            dbError.message ||
-            JSON.stringify(dbError)
-          }`
-        );
+        uploadedPath =
+          null;
+
+        return res.status(500).json({
+          success: false,
+          error:
+            `Database insert failed: ${dbError.message}`,
+          stage: "database",
+        });
       }
 
       console.log(
         "Database insert successful:",
-        resultUpload?.id
+        resultUpload.id
       );
 
-      // --------------------------------------------------
+      // ==================================================
       // SUCCESS
-      // --------------------------------------------------
+      // ==================================================
 
-      return res.status(200).json({
+      return res.status(201).json({
         success: true,
+
         message:
           "Result PDF uploaded successfully",
 
@@ -8001,6 +8054,11 @@ app.post(
       });
 
     } catch (err) {
+
+      console.error(
+        "========================================"
+      );
+
       console.error(
         "❌ RESULT PDF UPLOAD FAILED"
       );
@@ -8020,12 +8078,35 @@ app.post(
         err?.stack
       );
 
+      console.error(
+        "========================================"
+      );
+
+      // ==================================================
+      // EXTRA CLEANUP
+      // ==================================================
+
+      if (uploadedPath) {
+        try {
+          await supabaseAdmin.storage
+            .from("exam-results")
+            .remove([
+              uploadedPath,
+            ]);
+        } catch (cleanupError) {
+          console.error(
+            "FINAL CLEANUP ERROR:",
+            cleanupError
+          );
+        }
+      }
+
       return res.status(500).json({
         success: false,
 
         error:
           err?.message ||
-          "Failed to upload result PDF",
+          "Internal server error",
 
         stage:
           uploadedPath
@@ -8035,17 +8116,29 @@ app.post(
     }
   }
 );
+
+
 // ======================================================
 // GET EXAM RESULT BY ROLL NUMBER
-// READ DIRECTLY FROM RESULT PDF
-// NOTHING IS STORED IN exam_results
+//
+// Result is READ DIRECTLY from the latest PDF.
+// Nothing is stored in exam_results.
 // ======================================================
 
 app.get(
   "/exam/:examId/result/:rollNumber",
+
   async (req, res) => {
     try {
-      const { examId, rollNumber } = req.params;
+
+      const {
+        examId,
+        rollNumber,
+      } = req.params;
+
+      // ==================================================
+      // VALIDATE EXAM ID
+      // ==================================================
 
       if (!isUUID(examId)) {
         return res.status(400).json({
@@ -8054,23 +8147,41 @@ app.get(
         });
       }
 
+      // ==================================================
+      // VALIDATE ROLL NUMBER
+      // ==================================================
+
       const searchRoll =
-        decodeURIComponent(rollNumber).trim();
+        decodeURIComponent(
+          rollNumber
+        ).trim();
 
       if (!searchRoll) {
         return res.status(400).json({
           success: false,
-          error: "Roll number is required",
+          error:
+            "Roll number is required",
         });
       }
 
-      // --------------------------------------------------
-      // GET LATEST RESULT PDF
-      // --------------------------------------------------
+      console.log(
+        "Searching result:",
+        examId,
+        searchRoll
+      );
 
-      const { data: upload, error: uploadError } =
+      // ==================================================
+      // GET LATEST PDF
+      // ==================================================
+
+      const {
+        data: upload,
+        error: uploadError,
+      } =
         await supabaseAdmin
-          .from("exam_result_uploads")
+          .from(
+            "exam_result_uploads"
+          )
           .select(`
             id,
             exam_id,
@@ -8079,61 +8190,145 @@ app.get(
             extraction_status,
             created_at
           `)
-          .eq("exam_id", examId)
-          .order("created_at", {
-            ascending: false,
-          })
+          .eq(
+            "exam_id",
+            examId
+          )
+          .order(
+            "created_at",
+            {
+              ascending: false,
+            }
+          )
           .limit(1)
           .maybeSingle();
 
       if (uploadError) {
-        throw uploadError;
+
+        console.error(
+          "RESULT UPLOAD QUERY ERROR:",
+          uploadError
+        );
+
+        return res.status(500).json({
+          success: false,
+          error:
+            uploadError.message,
+        });
       }
 
       if (!upload) {
         return res.status(404).json({
           success: false,
-          error: "Result PDF has not been uploaded",
+          error:
+            "Result PDF has not been uploaded",
         });
       }
 
-      // --------------------------------------------------
-      // DOWNLOAD PDF
-      // --------------------------------------------------
+      // ==================================================
+      // CHECK PROCESSING STATUS
+      // ==================================================
 
-      const { data: pdfData, error: downloadError } =
+      if (
+        upload.extraction_status ===
+        "failed"
+      ) {
+        return res.status(500).json({
+          success: false,
+          error:
+            "Result PDF processing failed",
+        });
+      }
+
+      if (
+        upload.extraction_status ===
+        "processing"
+      ) {
+        return res.status(409).json({
+          success: false,
+          error:
+            "Result PDF is still being processed",
+        });
+      }
+
+      // ==================================================
+      // DOWNLOAD PDF
+      // ==================================================
+
+      const {
+        data: pdfData,
+        error: downloadError,
+      } =
         await supabaseAdmin.storage
           .from("exam-results")
-          .download(upload.pdf_path);
+          .download(
+            upload.pdf_path
+          );
 
       if (downloadError) {
-        throw downloadError;
+
+        console.error(
+          "PDF DOWNLOAD ERROR:",
+          downloadError
+        );
+
+        return res.status(500).json({
+          success: false,
+          error:
+            `Unable to download result PDF: ${downloadError.message}`,
+        });
       }
 
       if (!pdfData) {
         return res.status(404).json({
           success: false,
-          error: "Result PDF not found",
+          error:
+            "Result PDF not found",
         });
       }
 
-      // --------------------------------------------------
+      // ==================================================
       // PDF -> BUFFER
-      // --------------------------------------------------
+      // ==================================================
 
       const pdfBuffer =
-        Buffer.from(await pdfData.arrayBuffer());
+        Buffer.from(
+          await pdfData.arrayBuffer()
+        );
 
-      // --------------------------------------------------
+      console.log(
+        "PDF buffer size:",
+        pdfBuffer.length
+      );
+
+      // ==================================================
       // EXTRACT TEXT
-      // --------------------------------------------------
+      // ==================================================
 
       const extractedText =
-        await extractResultPdfText(pdfBuffer);
+        await extractResultPdfText(
+          pdfBuffer
+        );
 
-      // --------------------------------------------------
+      if (
+        !extractedText ||
+        !extractedText.trim()
+      ) {
+        return res.status(500).json({
+          success: false,
+          error:
+            "Could not extract text from result PDF",
+        });
+      }
+
+      console.log(
+        "Extracted text length:",
+        extractedText.length
+      );
+
+      // ==================================================
       // FIND ROLL NUMBER
-      // --------------------------------------------------
+      // ==================================================
 
       const result =
         findResultByRollNumber(
@@ -8144,32 +8339,73 @@ app.get(
       if (!result) {
         return res.status(404).json({
           success: false,
-          error: "Result not found for this roll number",
+          error:
+            "Result not found for this roll number",
         });
       }
 
-      return res.json({
+      // ==================================================
+      // SUCCESS
+      // ==================================================
+
+      return res.status(200).json({
         success: true,
 
         result: {
           exam_id: examId,
-          roll_number: result.roll_number,
-          marks_obtained: result.marks_obtained,
-          total_marks: result.total_marks,
-          passing_marks: result.passing_marks,
-          result: result.result,
+
+          roll_number:
+            result.roll_number,
+
+          marks_obtained:
+            result.marks_obtained,
+
+          total_marks:
+            result.total_marks,
+
+          passing_marks:
+            result.passing_marks,
+
+          result:
+            result.result,
         },
       });
 
     } catch (err) {
+
       console.error(
-        "❌ GET result:",
+        "========================================"
+      );
+
+      console.error(
+        "❌ GET EXAM RESULT FAILED"
+      );
+
+      console.error(
+        "Error:",
         err
+      );
+
+      console.error(
+        "Message:",
+        err?.message
+      );
+
+      console.error(
+        "Stack:",
+        err?.stack
+      );
+
+      console.error(
+        "========================================"
       );
 
       return res.status(500).json({
         success: false,
-        error: "Unable to read result PDF",
+
+        error:
+          err?.message ||
+          "Unable to read result PDF",
       });
     }
   }
