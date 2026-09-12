@@ -40,14 +40,18 @@ const uploadResultPdf = multer({
 
   limits: {
     fileSize: 50 * 1024 * 1024, // 50 MB
+    files: 1,
   },
 
   fileFilter: (req, file, cb) => {
-    if (file.mimetype === "application/pdf") {
-      cb(null, true);
-    } else {
-      cb(new Error("Only PDF files are allowed"));
+    if (file.mimetype !== "application/pdf") {
+      return cb(
+        new multer.MulterError("LIMIT_UNEXPECTED_FILE"),
+        false
+      );
     }
+
+    cb(null, true);
   },
 });
 // ======================================================
