@@ -39,15 +39,22 @@ const uploadResultPdf = multer({
   storage: multer.memoryStorage(),
 
   limits: {
-    fileSize: 50 * 1024 * 1024, // 50 MB
+    fileSize: 50 * 1024 * 1024,
     files: 1,
   },
 
   fileFilter: (req, file, cb) => {
-    if (file.mimetype !== "application/pdf") {
+    const isPdfMime =
+      file.mimetype === "application/pdf";
+
+    const isPdfExtension =
+      file.originalname
+        .toLowerCase()
+        .endsWith(".pdf");
+
+    if (!isPdfMime && !isPdfExtension) {
       return cb(
-        new multer.MulterError("LIMIT_UNEXPECTED_FILE"),
-        false
+        new Error("Only PDF files are allowed")
       );
     }
 
