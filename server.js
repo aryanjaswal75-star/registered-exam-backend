@@ -89,19 +89,7 @@ function normalizePhone(phone) {
 // Passing Marks
 // Result
 // ======================================================
-app.use((req, res, next) => {
-  const contentType =
-    req.headers["content-type"] || "";
 
-  if (
-    contentType.startsWith("multipart/form-data") &&
-    req.path !== "/users/profile-image"
-  ) {
-    return upload.none()(req, res, next);
-  }
-
-  next();
-});
 function parseAllExamResults(text) {
   const source =
     String(text || "")
@@ -1511,7 +1499,19 @@ app.post(
 // GET USER PROFILE
 // GET /users/profile
 // ======================================================
+app.use((req, res, next) => {
+  const contentType =
+    req.headers["content-type"] || "";
 
+  if (
+    contentType.startsWith("multipart/form-data") &&
+    req.path !== "/users/profile-image"
+  ) {
+    return upload.none()(req, res, next);
+  }
+
+  next();
+});
 app.get(
   "/users/profile",
   requireAuth,
