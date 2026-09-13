@@ -7800,99 +7800,161 @@ app.get(
   }
 );
 
-// ======================================================
-// GET SAMPLE PAPER DOWNLOAD URL
-// GET /sample-papers/:paperId/download
-// ======================================================
-
 app.get(
-  "/sample-papers/:paperId/download",
+  "/sample-papers/exam/:examId/download",
   async (req, res) => {
     try {
-      const { paperId } = req.params;
+      const { examId } = req.params;
 
-      if (!isUUID(paperId)) {
+      // --------------------------------------------------
+      // VALIDATE EXAM ID
+      // --------------------------------------------------
+
+      if (!isUUID(examId)) {
         return res.status(400).json({
           success: false,
-          error: "Invalid paper ID",
+          error: "Invalid exam ID",
         });
       }
 
+      // --------------------------------------------------
+      // GET LATEST ACTIVE SAMPLE PAPER FOR EXAM
+      // --------------------------------------------------
+
       const {
         data: paper,
-        error,
+        error: paperError,
       } = await supabaseAdmin
         .from("sample_papers")
         .select(`
           id,
+          exam_id,
+          title,
+          description,
           pdf_path,
           pdf_file_name,
-          is_active
+          pdf_size_bytes,
+          is_active,
+          created_at,
+          updated_at
         `)
-        .eq("id", paperId)
+        .eq("exam_id", examId)
+        .eq("is_active", true)
+        .order("created_at", {
+          ascending: false,
+        })
+        .limit(1)
         .maybeSingle();
 
-      if (error) {
-        throw error;
+      if (paperError) {
+        console.error(
+          "❌ SAMPLE PAPER QUERY ERROR:",
+          paperError
+        );
+
+        return res.status(500).json({
+          success: false,
+          error: paperError.message,
+        });
       }
+
+      // --------------------------------------------------
+      // NOT FOUND
+      // --------------------------------------------------
 
       if (!paper) {
         return res.status(404).json({
           success: false,
-          error: "Sample paper not found",
+          error:
+            "No active sample paper found for this exam",
         });
       }
 
-      if (!paper.is_active) {
-        return res.status(404).json({
+      // --------------------------------------------------
+      // VALIDATE PDF PATH
+      // --------------------------------------------------
+
+      if (!paper.pdf_path) {
+        return res.status(500).json({
           success: false,
-          error: "Sample paper is inactive",
+          error:
+            "Sample paper PDF path is missing",
         });
       }
+
+      // --------------------------------------------------
+      // CREATE SIGNED URL
+      // --------------------------------------------------
 
       const {
         data: signedData,
         error: signedError,
-      } = await supabaseAdmin.storage
-        .from("sample-papers")
-        .createSignedUrl(
-          paper.pdf_path,
-          60 * 10
-        );
+      } =
+        await supabaseAdmin.storage
+          .from("sample-papers")
+          .createSignedUrl(
+            paper.pdf_path,
+            60 * 10
+          );
 
       if (signedError) {
-        throw signedError;
+        console.error(
+          "❌ SIGNED URL ERROR:",
+          signedError
+        );
+
+        return res.status(500).json({
+          success: false,
+          error:
+            signedError.message,
+        });
       }
 
-      return res.json({
+      if (!signedData?.signedUrl) {
+        return res.status(500).json({
+          success: false,
+          error:
+            "Unable to generate sample paper URL",
+        });
+      }
+
+      // --------------------------------------------------
+      // SUCCESS
+      // --------------------------------------------------
+
+      return res.status(200).json({
         success: true,
-        file_name: paper.pdf_file_name,
+
+        exam_id: examId,
+
+        paper: {
+          id: paper.id,
+          title: paper.title,
+          description: paper.description,
+          file_name: paper.pdf_file_name,
+          file_size: paper.pdf_size_bytes,
+        },
+
         url: signedData.signedUrl,
+
         expires_in: 600,
       });
 
     } catch (err) {
       console.error(
-        "❌ Sample paper download:",
+        "❌ SAMPLE PAPER DOWNLOAD ERROR:",
         err
       );
 
       return res.status(500).json({
         success: false,
-        error: "Unable to generate download URL",
+        error:
+          err?.message ||
+          "Unable to generate sample paper URL",
       });
     }
   }
 );
-// ======================================================
-// ADMIN / SUBADMIN UPLOAD EXAM RESULT PDF
-// ======================================================
-// ======================================================
-// ADMIN / SUBADMIN UPLOAD EXAM RESULT PDF
-// ======================================================
-
-// ======================================================
-// ADMIN / SUBADMIN UPLOAD EXAM RESULT PDF
 // ======================================================
 // ======================================================
 // ADMIN / SUBADMIN UPLOAD EXAM RESULT PDF
