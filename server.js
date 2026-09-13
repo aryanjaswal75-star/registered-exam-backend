@@ -70,19 +70,17 @@ function normalizePhone(phone) {
     .trim()
     .replace(/[\s()-]/g, "");
 }
+
 // ======================================================
-// FIND RESULT BY ROLL NUMBER
 // ======================================================
-// ======================================================
-// FIND RESULT BY ROLL NUMBER
+// PARSE ALL EXAM RESULTS
 //
-// PDF row:
+// Extracts rows such as:
 //
-// 249 TEST-00249 TEST CANDIDATE 00249 100 51 51.00 40 PASSED
+// TEST-00249 TEST CANDIDATE 00249 100 51 51.00 40 PASSED
 //
 // Columns:
 //
-// S.No.
 // Roll Number
 // Candidate Name
 // Total Marks
@@ -92,217 +90,185 @@ function normalizePhone(phone) {
 // Result
 // ======================================================
 
-function findResultByRollNumber(text, rollNumber) {
-  const searchRoll = String(rollNumber || "")
-    .trim()
-    .toUpperCase();
+function parseAllExamResults(text) {
+  const source =
+    String(text || "")
+      .replace(/\u00A0/g, " ")
+      .replace(/\r/g, " ")
+      .replace(/\n/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
 
-  if (!searchRoll) {
-    return null;
-  }
-
-  const source = String(text || "")
-    .replace(/\u00A0/g, " ")
-    .replace(/\r/g, " ")
-    .replace(/\n/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-
-  // --------------------------------------------------
-  // Escape roll number
-  // --------------------------------------------------
-
-  const escapedRoll = searchRoll.replace(
-    /[.*+?^${}()|[\]\\]/g,
-    "\\$&"
-  );
-
-  // --------------------------------------------------
-  // Find exact roll number
-  // --------------------------------------------------
-
-  const rollRegex = new RegExp(
-    `\\b${escapedRoll}\\b`,
-    "i"
-  );
-
-  const rollMatch = rollRegex.exec(source);
-
-  if (!rollMatch) {
-    console.log(
-      "❌ Roll number not found in extracted text:",
-      searchRoll
-    );
-
-    return null;
+  if (!source) {
+    return [];
   }
 
   // --------------------------------------------------
-  // Start immediately after roll number
-  // --------------------------------------------------
-
-  const startIndex =
-    rollMatch.index +
-    rollMatch[0].length;
-
-  const remaining =
-    source.slice(startIndex);
-
-  // --------------------------------------------------
-  // Find next roll number
+  // Find every roll-number section.
   //
   // Example:
+  // TEST-00249
+  // ...
   // TEST-00250
   // --------------------------------------------------
 
-  const nextRollRegex =
-    /\bTEST-\d+\b/i;
+  const rollRegex =
+    /\bTEST-\d+\b/gi;
 
-  const nextRollMatch =
-    nextRollRegex.exec(
-      remaining
-    );
+  const matches = [
+    ...source.matchAll(rollRegex),
+  ];
 
-  const rowText =
-    nextRollMatch
-      ? remaining.slice(
-          0,
-          nextRollMatch.index
-        )
-      : remaining.slice(
-          0,
-          300
-        );
+  const results = [];
 
-  console.log(
-    "RESULT ROW:",
-    rowText
-  );
-
-  // --------------------------------------------------
-  // Find PASS / FAIL
-  // --------------------------------------------------
-
-  const resultMatch =
-    rowText.match(
-      /\b(PASSED|PASS|FAILED|FAIL)\b/i
-    );
-
-  if (!resultMatch) {
-    console.log(
-      "❌ PASS/FAIL not found for:",
-      searchRoll
-    );
-
-    return null;
-  }
-
-  // --------------------------------------------------
-  // Text before result
-  // --------------------------------------------------
-
-  const beforeResult =
-    rowText
-      .slice(
-        0,
-        resultMatch.index
-      )
-      .trim();
-
-  // --------------------------------------------------
-  // Extract numbers
-  //
-  // Example:
-  //
-  // TEST CANDIDATE 00249
-  // 100
-  // 51
-  // 51.00
-  // 40
-  //
-  // We use the LAST 4 numbers because the candidate
-  // name may itself contain a number.
-  // --------------------------------------------------
-
-  const numbers =
-    beforeResult.match(
-      /\d+(?:\.\d+)?/g
-    ) || [];
-
-  if (numbers.length < 4) {
-    console.log(
-      "❌ Not enough numeric values:",
-      numbers
-    );
-
-    return null;
-  }
-
-  const lastFour =
-    numbers.slice(-4);
-
-  const totalMarks =
-    Number(lastFour[0]);
-
-  const marksObtained =
-    Number(lastFour[1]);
-
-  const percentage =
-    Number(lastFour[2]);
-
-  const passingMarks =
-    Number(lastFour[3]);
-
-  // --------------------------------------------------
-  // Validate numbers
-  // --------------------------------------------------
-
-  if (
-    !Number.isFinite(totalMarks) ||
-    !Number.isFinite(marksObtained) ||
-    !Number.isFinite(percentage) ||
-    !Number.isFinite(passingMarks)
+  for (
+    let i = 0;
+    i < matches.length;
+    i++
   ) {
-    console.log(
-      "❌ Invalid result numbers:",
-      lastFour
-    );
+    const current =
+      matches[i];
 
-    return null;
+    const rollNumber =
+      current[0]
+        .trim()
+        .toUpperCase();
+
+    const start =
+      current.index +
+      current[0].length;
+
+    const end =
+      i + 1 < matches.length
+        ? matches[i + 1].index
+        : Math.min(
+            source.length,
+            start + 300
+          );
+
+    const rowText =
+      source
+        .slice(start, end)
+        .trim();
+
+    // ------------------------------------------------
+    // Find result
+    // ------------------------------------------------
+
+    const resultMatch =
+      rowText.match(
+        /\b(PASSED|PASS|FAILED|FAIL)\b/i
+      );
+
+    if (!resultMatch) {
+      continue;
+    }
+
+    // ------------------------------------------------
+    // Text before PASS/FAIL
+    // ------------------------------------------------
+
+    const beforeResult =
+      rowText
+        .slice(
+          0,
+          resultMatch.index
+        )
+        .trim();
+
+    // ------------------------------------------------
+    // Numeric values
+    //
+    // Candidate name may contain numbers.
+    //
+    // Therefore the LAST FOUR numeric values are:
+    //
+    // total marks
+    // marks obtained
+    // percentage
+    // passing marks
+    // ------------------------------------------------
+
+    const numbers =
+      beforeResult.match(
+        /\d+(?:\.\d+)?/g
+      ) || [];
+
+    if (numbers.length < 4) {
+      continue;
+    }
+
+    const lastFour =
+      numbers.slice(-4);
+
+    const totalMarks =
+      Number(lastFour[0]);
+
+    const marksObtained =
+      Number(lastFour[1]);
+
+    const percentage =
+      Number(lastFour[2]);
+
+    const passingMarks =
+      Number(lastFour[3]);
+
+    if (
+      !Number.isFinite(totalMarks) ||
+      !Number.isFinite(marksObtained) ||
+      !Number.isFinite(percentage) ||
+      !Number.isFinite(passingMarks)
+    ) {
+      continue;
+    }
+
+    const result =
+      /PASSED|PASS/i.test(
+        resultMatch[1]
+      )
+        ? "passed"
+        : "failed";
+
+    results.push({
+      roll_number:
+        rollNumber,
+
+      marks_obtained:
+        marksObtained,
+
+      total_marks:
+        totalMarks,
+
+      passing_marks:
+        passingMarks,
+
+      percentage:
+        percentage,
+
+      result:
+        result,
+    });
   }
 
   // --------------------------------------------------
-  // Result
+  // Remove duplicate roll numbers
   // --------------------------------------------------
 
-  const result =
-    /PASSED|PASS/i.test(
-      resultMatch[1]
-    )
-      ? "passed"
-      : "failed";
+  const uniqueResults =
+    new Map();
 
-  // --------------------------------------------------
-  // RETURN
-  // --------------------------------------------------
+  for (const item of results) {
+    uniqueResults.set(
+      item.roll_number,
+      item
+    );
+  }
 
-  return {
-    roll_number: searchRoll,
-
-    marks_obtained:
-      marksObtained,
-
-    total_marks:
-      totalMarks,
-
-    passing_marks:
-      passingMarks,
-
-    percentage,
-
-    result,
-  };
+  return [
+    ...uniqueResults.values(),
+  ];
 }
+
 // ======================================================
 // EXTRACT TEXT FROM PDF
 // ======================================================
@@ -7875,6 +7841,23 @@ app.get(
 // ======================================================
 // ADMIN / SUBADMIN UPLOAD EXAM RESULT PDF
 // ======================================================
+// ======================================================
+// ADMIN / SUBADMIN UPLOAD EXAM RESULT PDF
+//
+// Flow:
+//
+// PDF upload
+//     ↓
+// Supabase Storage
+//     ↓
+// exam_result_uploads
+//     ↓
+// Extract PDF text once
+//     ↓
+// Parse all candidate results
+//     ↓
+// exam_results
+// ======================================================
 
 app.post(
   "/admin/exams/:examId/result-pdf",
@@ -7890,6 +7873,7 @@ app.post(
 
   async (req, res) => {
     let uploadedPath = null;
+    let resultUploadId = null;
 
     try {
       const { examId } = req.params;
@@ -7917,7 +7901,7 @@ app.post(
       }
 
       // ==================================================
-      // PDF MIME VALIDATION
+      // PDF VALIDATION
       // ==================================================
 
       if (
@@ -7928,10 +7912,6 @@ app.post(
           error: "Only PDF files are allowed",
         });
       }
-
-      // ==================================================
-      // PDF SIZE VALIDATION
-      // ==================================================
 
       const MAX_PDF_SIZE =
         50 * 1024 * 1024;
@@ -7965,7 +7945,6 @@ app.post(
           success: false,
           error:
             `Exam query failed: ${examError.message}`,
-          stage: "exam_query",
         });
       }
 
@@ -7987,7 +7966,6 @@ app.post(
         `${examId}/result-${Date.now()}.pdf`;
 
       const {
-        data: storageData,
         error: uploadError,
       } =
         await supabaseAdmin
@@ -7999,7 +7977,6 @@ app.post(
             {
               contentType:
                 "application/pdf",
-
               upsert: false,
             }
           );
@@ -8009,7 +7986,6 @@ app.post(
           success: false,
           error:
             `Storage upload failed: ${uploadError.message}`,
-          stage: "storage",
         });
       }
 
@@ -8017,7 +7993,7 @@ app.post(
         fileName;
 
       // ==================================================
-      // DATABASE RECORD
+      // CREATE UPLOAD RECORD
       // ==================================================
 
       const {
@@ -8025,11 +8001,10 @@ app.post(
         error: dbError,
       } =
         await supabaseAdmin
-          .from(
-            "exam_result_uploads"
-          )
+          .from("exam_result_uploads")
           .insert({
-            exam_id: examId,
+            exam_id:
+              examId,
 
             pdf_path:
               fileName,
@@ -8041,7 +8016,7 @@ app.post(
               req.file.size,
 
             extraction_status:
-              "pending",
+              "processing",
 
             uploaded_by:
               req.user.id,
@@ -8059,7 +8034,6 @@ app.post(
           .single();
 
       if (dbError) {
-
         await supabaseAdmin
           .storage
           .from(bucket)
@@ -8073,7 +8047,217 @@ app.post(
           success: false,
           error:
             `Database insert failed: ${dbError.message}`,
-          stage: "database",
+        });
+      }
+
+      resultUploadId =
+        resultUpload.id;
+
+      // ==================================================
+      // EXTRACT PDF TEXT
+      // ==================================================
+
+      const pdfBuffer =
+        req.file.buffer;
+
+      const extractedText =
+        await extractResultPdfText(
+          pdfBuffer
+        );
+
+      if (
+        !extractedText ||
+        !extractedText.trim()
+      ) {
+        await supabaseAdmin
+          .from("exam_result_uploads")
+          .update({
+            extraction_status:
+              "failed",
+
+            extraction_error:
+              "Could not extract text from PDF",
+
+            updated_at:
+              new Date().toISOString(),
+          })
+          .eq("id", resultUploadId);
+
+        return res.status(422).json({
+          success: false,
+          error:
+            "Could not extract text from result PDF",
+        });
+      }
+
+      // ==================================================
+      // PARSE ALL RESULTS
+      // ==================================================
+
+      const parsedResults =
+        parseAllExamResults(
+          extractedText
+        );
+
+      if (
+        !parsedResults.length
+      ) {
+        await supabaseAdmin
+          .from("exam_result_uploads")
+          .update({
+            extraction_status:
+              "failed",
+
+            extraction_error:
+              "No candidate results could be extracted",
+
+            updated_at:
+              new Date().toISOString(),
+          })
+          .eq("id", resultUploadId);
+
+        return res.status(422).json({
+          success: false,
+          error:
+            "No candidate results could be extracted from the PDF",
+        });
+      }
+
+      // ==================================================
+      // DELETE OLD RESULTS
+      // ==================================================
+
+      const {
+        error: deleteResultsError,
+      } =
+        await supabaseAdmin
+          .from("exam_results")
+          .delete()
+          .eq("exam_id", examId);
+
+      if (deleteResultsError) {
+        await supabaseAdmin
+          .from("exam_result_uploads")
+          .update({
+            extraction_status:
+              "failed",
+
+            extraction_error:
+              deleteResultsError.message,
+
+            updated_at:
+              new Date().toISOString(),
+          })
+          .eq("id", resultUploadId);
+
+        return res.status(500).json({
+          success: false,
+          error:
+            `Unable to replace old exam results: ${deleteResultsError.message}`,
+        });
+      }
+
+      // ==================================================
+      // PREPARE DB ROWS
+      // ==================================================
+
+      const rows =
+        parsedResults.map((item) => ({
+          exam_id:
+            examId,
+
+          roll_number:
+            item.roll_number,
+
+          marks_obtained:
+            item.marks_obtained,
+
+          total_marks:
+            item.total_marks,
+
+          passing_marks:
+            item.passing_marks,
+
+          percentage:
+            item.percentage,
+
+          result:
+            item.result,
+        }));
+
+      // ==================================================
+      // INSERT RESULTS
+      // ==================================================
+
+      const {
+        error: resultsInsertError,
+      } =
+        await supabaseAdmin
+          .from("exam_results")
+          .insert(rows);
+
+      if (resultsInsertError) {
+
+        await supabaseAdmin
+          .from("exam_result_uploads")
+          .update({
+            extraction_status:
+              "failed",
+
+            extraction_error:
+              resultsInsertError.message,
+
+            updated_at:
+              new Date().toISOString(),
+          })
+          .eq("id", resultUploadId);
+
+        return res.status(500).json({
+          success: false,
+          error:
+            `Unable to store exam results: ${resultsInsertError.message}`,
+        });
+      }
+
+      // ==================================================
+      // MARK EXTRACTION COMPLETED
+      // ==================================================
+
+      const {
+        data: completedUpload,
+        error: completeError,
+      } =
+        await supabaseAdmin
+          .from("exam_result_uploads")
+          .update({
+            extraction_status:
+              "completed",
+
+            extraction_error:
+              null,
+
+            updated_at:
+              new Date().toISOString(),
+          })
+          .eq("id", resultUploadId)
+          .select(`
+            id,
+            exam_id,
+            pdf_path,
+            pdf_file_name,
+            pdf_size_bytes,
+            extraction_status,
+            uploaded_by,
+            created_at,
+            updated_at
+          `)
+          .single();
+
+      if (completeError) {
+        return res.status(500).json({
+          success: false,
+          error:
+            `Results stored but upload status could not be updated: ${completeError.message}`,
         });
       }
 
@@ -8085,16 +8269,55 @@ app.post(
         success: true,
 
         message:
-          "Result PDF uploaded successfully",
+          "Result PDF uploaded and results imported successfully",
+
+        exam: {
+          id:
+            exam.id,
+
+          name:
+            exam.title,
+        },
 
         result_upload:
-          resultUpload,
+          completedUpload,
+
+        result_count:
+          rows.length,
       });
 
     } catch (err) {
 
       // ==================================================
-      // CLEANUP UPLOADED FILE
+      // MARK EXTRACTION FAILED
+      // ==================================================
+
+      if (resultUploadId) {
+        try {
+          await supabaseAdmin
+            .from("exam_result_uploads")
+            .update({
+              extraction_status:
+                "failed",
+
+              extraction_error:
+                err?.message ||
+                "Unknown extraction error",
+
+              updated_at:
+                new Date().toISOString(),
+            })
+            .eq(
+              "id",
+              resultUploadId
+            );
+        } catch {
+          // Ignore status update failure
+        }
+      }
+
+      // ==================================================
+      // CLEANUP STORAGE
       // ==================================================
 
       if (uploadedPath) {
@@ -8112,26 +8335,20 @@ app.post(
 
       return res.status(500).json({
         success: false,
-
         error:
           err?.message ||
-          "Internal server error",
-
-        stage:
-          uploadedPath
-            ? "database"
-            : "storage_or_validation",
+          "Failed to upload and process result PDF",
       });
     }
   }
 );
 
-
 // ======================================================
 // GET EXAM RESULT BY ROLL NUMBER
 //
-// Result is READ DIRECTLY from the latest PDF.
-// Nothing is stored in exam_results.
+// Reads directly from exam_results.
+// No PDF download.
+// No PDF extraction.
 // ======================================================
 
 app.get(
@@ -8160,151 +8377,64 @@ app.get(
       // ==================================================
 
       const searchRoll =
-        decodeURIComponent(rollNumber).trim();
+        decodeURIComponent(
+          rollNumber
+        )
+          .trim()
+          .toUpperCase();
 
       if (!searchRoll) {
         return res.status(400).json({
           success: false,
-          error: "Roll number is required",
+          error:
+            "Roll number is required",
         });
       }
 
       // ==================================================
-      // GET LATEST RESULT PDF + EXAM
+      // GET RESULT
       // ==================================================
 
       const {
-        data: upload,
-        error: uploadError,
-      } = await supabaseAdmin
-        .from("exam_result_uploads")
-        .select(`
-          id,
-          exam_id,
-          pdf_path,
-          pdf_file_name,
-          extraction_status,
-          created_at,
-          exams (
-            id,
-            title
+        data: result,
+        error,
+      } =
+        await supabaseAdmin
+          .from("exam_results")
+          .select(`
+            exam_id,
+            roll_number,
+            marks_obtained,
+            total_marks,
+            passing_marks,
+            percentage,
+            result,
+            exams (
+              id,
+              title
+            )
+          `)
+          .eq(
+            "exam_id",
+            examId
           )
-        `)
-        .eq("exam_id", examId)
-        .order("created_at", {
-          ascending: false,
-        })
-        .limit(1)
-        .maybeSingle();
+          .eq(
+            "roll_number",
+            searchRoll
+          )
+          .maybeSingle();
 
-      if (uploadError) {
-        return res.status(500).json({
-          success: false,
-          error: uploadError.message,
-        });
-      }
-
-      if (!upload) {
-        return res.status(404).json({
-          success: false,
-          error: "Result PDF has not been uploaded",
-        });
-      }
-
-      // ==================================================
-      // GET EXAM NAME
-      // ==================================================
-
-      const examName =
-        upload.exams?.title || "";
-
-      // ==================================================
-      // CHECK PROCESSING STATUS
-      // ==================================================
-
-      if (
-        upload.extraction_status === "failed"
-      ) {
-        return res.status(500).json({
-          success: false,
-          error: "Result PDF processing failed",
-        });
-      }
-
-      if (
-        upload.extraction_status === "processing"
-      ) {
-        return res.status(409).json({
-          success: false,
-          error: "Result PDF is still being processed",
-        });
-      }
-
-      // ==================================================
-      // DOWNLOAD PDF
-      // ==================================================
-
-      const {
-        data: pdfData,
-        error: downloadError,
-      } = await supabaseAdmin
-        .storage
-        .from("exam-results")
-        .download(upload.pdf_path);
-
-      if (downloadError) {
+      if (error) {
         return res.status(500).json({
           success: false,
           error:
-            `Unable to download result PDF: ${downloadError.message}`,
-        });
-      }
-
-      if (!pdfData) {
-        return res.status(404).json({
-          success: false,
-          error: "Result PDF not found",
+            error.message,
         });
       }
 
       // ==================================================
-      // PDF -> BUFFER
+      // RESULT NOT FOUND
       // ==================================================
-
-      const pdfBuffer =
-        Buffer.from(
-          await pdfData.arrayBuffer()
-        );
-
-      // ==================================================
-      // EXTRACT TEXT
-      // ==================================================
-
-      const extractedText =
-        await extractResultPdfText(
-          pdfBuffer
-        );
-
-      if (
-        !extractedText ||
-        !extractedText.trim()
-      ) {
-        return res.status(500).json({
-          success: false,
-          error:
-            "Could not extract text from result PDF",
-        });
-      }
-
-      // ==================================================
-      // FIND ROLL NUMBER
-      // ==================================================
-
-      const result =
-        findResultByRollNumber(
-          extractedText,
-          searchRoll
-        );
 
       if (!result) {
         return res.status(404).json({
@@ -8322,9 +8452,12 @@ app.get(
         success: true,
 
         result: {
-          exam_id: examId,
+          exam_id:
+            result.exam_id,
 
-          exam_name: examName,
+          exam_name:
+            result.exams?.title ||
+            "",
 
           roll_number:
             result.roll_number,
@@ -8338,6 +8471,9 @@ app.get(
           passing_marks:
             result.passing_marks,
 
+          percentage:
+            result.percentage,
+
           result:
             result.result,
         },
@@ -8346,9 +8482,10 @@ app.get(
     } catch (err) {
       return res.status(500).json({
         success: false,
+
         error:
           err?.message ||
-          "Unable to read result PDF",
+          "Unable to get exam result",
       });
     }
   }
