@@ -73,100 +73,235 @@ function normalizePhone(phone) {
 // ======================================================
 // FIND RESULT BY ROLL NUMBER
 // ======================================================
+// ======================================================
+// FIND RESULT BY ROLL NUMBER
+//
+// PDF row:
+//
+// 249 TEST-00249 TEST CANDIDATE 00249 100 51 51.00 40 PASSED
+//
+// Columns:
+//
+// S.No.
+// Roll Number
+// Candidate Name
+// Total Marks
+// Marks Obtained
+// Percentage
+// Passing Marks
+// Result
+// ======================================================
+
 function findResultByRollNumber(text, rollNumber) {
+  const searchRoll = String(rollNumber || "")
+    .trim()
+    .toUpperCase();
 
-  const lines = text
-    .split(/\r?\n/)
-    .map(line => line.trim())
-    .filter(Boolean);
-
-  for (const line of lines) {
-
-    // Escape roll number for regex
-    const escapedRoll =
-      rollNumber.replace(
-        /[.*+?^${}()|[\]\\]/g,
-        "\\$&"
-      );
-
-    const rollRegex =
-      new RegExp(
-        `\\b${escapedRoll}\\b`,
-        "i"
-      );
-
-    if (!rollRegex.test(line)) {
-      continue;
-    }
-
-    // --------------------------------------------------
-    // Try to extract numbers from row
-    // --------------------------------------------------
-
-    const numbers =
-      line.match(/\d+(?:\.\d+)?/g);
-
-    if (!numbers || numbers.length < 4) {
-      continue;
-    }
-
-    // First number is normally roll number
-    const rollIndex =
-      numbers.findIndex(
-        n => n === rollNumber
-      );
-
-    if (rollIndex === -1) {
-      continue;
-    }
-
-    const marks =
-      numbers[rollIndex + 1];
-
-    const total =
-      numbers[rollIndex + 2];
-
-    const passing =
-      numbers[rollIndex + 3];
-
-    if (
-      marks === undefined ||
-      total === undefined ||
-      passing === undefined
-    ) {
-      continue;
-    }
-
-    const resultMatch =
-      line.match(
-        /\b(passed|pass|failed|fail)\b/i
-      );
-
-    const result =
-      resultMatch
-        ? (
-            /passed|pass/i.test(
-              resultMatch[1]
-            )
-              ? "passed"
-              : "failed"
-          )
-        : (
-            Number(marks) >= Number(passing)
-              ? "passed"
-              : "failed"
-          );
-
-    return {
-      roll_number: rollNumber,
-      marks_obtained: Number(marks),
-      total_marks: Number(total),
-      passing_marks: Number(passing),
-      result,
-    };
+  if (!searchRoll) {
+    return null;
   }
 
-  return null;
+  const source = String(text || "")
+    .replace(/\u00A0/g, " ")
+    .replace(/\r/g, " ")
+    .replace(/\n/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  // --------------------------------------------------
+  // Escape roll number
+  // --------------------------------------------------
+
+  const escapedRoll = searchRoll.replace(
+    /[.*+?^${}()|[\]\\]/g,
+    "\\$&"
+  );
+
+  // --------------------------------------------------
+  // Find exact roll number
+  // --------------------------------------------------
+
+  const rollRegex = new RegExp(
+    `\\b${escapedRoll}\\b`,
+    "i"
+  );
+
+  const rollMatch = rollRegex.exec(source);
+
+  if (!rollMatch) {
+    console.log(
+      "❌ Roll number not found in extracted text:",
+      searchRoll
+    );
+
+    return null;
+  }
+
+  // --------------------------------------------------
+  // Start immediately after roll number
+  // --------------------------------------------------
+
+  const startIndex =
+    rollMatch.index +
+    rollMatch[0].length;
+
+  const remaining =
+    source.slice(startIndex);
+
+  // --------------------------------------------------
+  // Find next roll number
+  //
+  // Example:
+  // TEST-00250
+  // --------------------------------------------------
+
+  const nextRollRegex =
+    /\bTEST-\d+\b/i;
+
+  const nextRollMatch =
+    nextRollRegex.exec(
+      remaining
+    );
+
+  const rowText =
+    nextRollMatch
+      ? remaining.slice(
+          0,
+          nextRollMatch.index
+        )
+      : remaining.slice(
+          0,
+          300
+        );
+
+  console.log(
+    "RESULT ROW:",
+    rowText
+  );
+
+  // --------------------------------------------------
+  // Find PASS / FAIL
+  // --------------------------------------------------
+
+  const resultMatch =
+    rowText.match(
+      /\b(PASSED|PASS|FAILED|FAIL)\b/i
+    );
+
+  if (!resultMatch) {
+    console.log(
+      "❌ PASS/FAIL not found for:",
+      searchRoll
+    );
+
+    return null;
+  }
+
+  // --------------------------------------------------
+  // Text before result
+  // --------------------------------------------------
+
+  const beforeResult =
+    rowText
+      .slice(
+        0,
+        resultMatch.index
+      )
+      .trim();
+
+  // --------------------------------------------------
+  // Extract numbers
+  //
+  // Example:
+  //
+  // TEST CANDIDATE 00249
+  // 100
+  // 51
+  // 51.00
+  // 40
+  //
+  // We use the LAST 4 numbers because the candidate
+  // name may itself contain a number.
+  // --------------------------------------------------
+
+  const numbers =
+    beforeResult.match(
+      /\d+(?:\.\d+)?/g
+    ) || [];
+
+  if (numbers.length < 4) {
+    console.log(
+      "❌ Not enough numeric values:",
+      numbers
+    );
+
+    return null;
+  }
+
+  const lastFour =
+    numbers.slice(-4);
+
+  const totalMarks =
+    Number(lastFour[0]);
+
+  const marksObtained =
+    Number(lastFour[1]);
+
+  const percentage =
+    Number(lastFour[2]);
+
+  const passingMarks =
+    Number(lastFour[3]);
+
+  // --------------------------------------------------
+  // Validate numbers
+  // --------------------------------------------------
+
+  if (
+    !Number.isFinite(totalMarks) ||
+    !Number.isFinite(marksObtained) ||
+    !Number.isFinite(percentage) ||
+    !Number.isFinite(passingMarks)
+  ) {
+    console.log(
+      "❌ Invalid result numbers:",
+      lastFour
+    );
+
+    return null;
+  }
+
+  // --------------------------------------------------
+  // Result
+  // --------------------------------------------------
+
+  const result =
+    /PASSED|PASS/i.test(
+      resultMatch[1]
+    )
+      ? "passed"
+      : "failed";
+
+  // --------------------------------------------------
+  // RETURN
+  // --------------------------------------------------
+
+  return {
+    roll_number: searchRoll,
+
+    marks_obtained:
+      marksObtained,
+
+    total_marks:
+      totalMarks,
+
+    passing_marks:
+      passingMarks,
+
+    percentage,
+
+    result,
+  };
 }
 // ======================================================
 // EXTRACT TEXT FROM PDF
