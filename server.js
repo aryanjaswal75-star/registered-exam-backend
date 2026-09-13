@@ -332,6 +332,59 @@ app.use(express.json());
 
 // URL-encoded requests
 app.use(express.urlencoded({ extended: true }));
+const globalFormData = multer({
+  storage: multer.memoryStorage(),
+
+  limits: {
+    fields: 100,
+    fieldSize: 10 * 1024 * 1024,
+  },
+});
+
+app.use(
+  (req, res, next) => {
+    const contentType =
+      req.headers["content-type"] || "";
+
+    // Only process multipart/form-data
+    if (
+      !contentType.startsWith(
+        "multipart/form-data"
+      )
+    ) {
+      return next();
+    }
+
+    // --------------------------------------------------
+    // FILE UPLOAD ROUTES
+    // These routes have their own Multer middleware.
+    // --------------------------------------------------
+
+    const fileUploadRoutes = [
+      "/users/profile-image",
+      "/admin/exams/",
+    ];
+
+    const isFileUploadRoute =
+      fileUploadRoutes.some((route) =>
+        req.path.startsWith(route)
+      );
+
+    if (isFileUploadRoute) {
+      return next();
+    }
+
+    // --------------------------------------------------
+    // TEXT-ONLY FORM DATA
+    // --------------------------------------------------
+
+    return globalFormData.none()(
+      req,
+      res,
+      next
+    );
+  }
+);
 // Rate limiter for auth & KYC endpoints
 const limiter = rateLimit({
   windowMs: 1 * 60 * 1000, // 1 minute
