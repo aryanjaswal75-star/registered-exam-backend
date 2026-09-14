@@ -7799,9 +7799,14 @@ app.get(
     }
   }
 );
+// ======================================================
+// DOWNLOAD SAMPLE PAPER DIRECTLY
+// GET /sample-papers/exam/:examId/download
+// ======================================================
 
 app.get(
   "/sample-papers/exam/:examId/download",
+  requireAuth,
   async (req, res) => {
     try {
       const { examId } = req.params;
@@ -7883,75 +7888,114 @@ app.get(
       }
 
       // --------------------------------------------------
-      // CREATE SIGNED URL
+      // DOWNLOAD PDF DIRECTLY FROM PRIVATE STORAGE
       // --------------------------------------------------
 
       const {
-        data: signedData,
-        error: signedError,
+        data: fileData,
+        error: downloadError,
       } =
         await supabaseAdmin.storage
           .from("sample-papers")
-          .createSignedUrl(
-            paper.pdf_path,
-            60 * 10
-          );
+          .download(paper.pdf_path);
 
-      if (signedError) {
+      if (downloadError) {
         console.error(
-          "❌ SIGNED URL ERROR:",
-          signedError
+          "❌ SAMPLE PAPER STORAGE DOWNLOAD ERROR:",
+          downloadError
         );
 
         return res.status(500).json({
           success: false,
           error:
-            signedError.message,
+            downloadError.message ||
+            "Unable to download sample paper",
         });
       }
 
-      if (!signedData?.signedUrl) {
+      // --------------------------------------------------
+      // VALIDATE FILE
+      // --------------------------------------------------
+
+      if (!fileData) {
         return res.status(500).json({
           success: false,
           error:
-            "Unable to generate sample paper URL",
+            "Sample paper file is unavailable",
         });
       }
 
       // --------------------------------------------------
-      // SUCCESS
+      // CONVERT BLOB -> BUFFER
       // --------------------------------------------------
 
-      return res.status(200).json({
-        success: true,
+      const arrayBuffer =
+        await fileData.arrayBuffer();
 
-        exam_id: examId,
+      const buffer =
+        Buffer.from(arrayBuffer);
 
-        paper: {
-          id: paper.id,
-          title: paper.title,
-          description: paper.description,
-          file_name: paper.pdf_file_name,
-          file_size: paper.pdf_size_bytes,
-        },
+      // --------------------------------------------------
+      // FILE NAME
+      // --------------------------------------------------
 
-        url: signedData.signedUrl,
+      const safeFileName =
+        String(
+          paper.pdf_file_name ||
+            "sample-paper.pdf"
+        ).replace(
+          /["\r\n]/g,
+          ""
+        );
 
-        expires_in: 600,
-      });
+      // --------------------------------------------------
+      // DOWNLOAD HEADERS
+      // --------------------------------------------------
+
+      res.setHeader(
+        "Content-Type",
+        "application/pdf"
+      );
+
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename="${safeFileName}"`
+      );
+
+      res.setHeader(
+        "Content-Length",
+        String(buffer.length)
+      );
+
+      // --------------------------------------------------
+      // OPTIONAL CACHE CONTROL
+      // --------------------------------------------------
+
+      res.setHeader(
+        "Cache-Control",
+        "private, no-store"
+      );
+
+      // --------------------------------------------------
+      // SEND PDF
+      // --------------------------------------------------
+
+      return res.status(200).send(buffer);
 
     } catch (err) {
       console.error(
-        "❌ SAMPLE PAPER DOWNLOAD ERROR:",
+        "❌ SAMPLE PAPER DIRECT DOWNLOAD ERROR:",
         err
       );
 
-      return res.status(500).json({
-        success: false,
-        error:
-          err?.message ||
-          "Unable to generate sample paper URL",
-      });
+      if (!res.headersSent) {
+        return res.status(500).json({
+          success: false,
+          error:
+            err?.message ||
+            "Unable to download sample paper",
+        });
+      }
     }
   }
 );
