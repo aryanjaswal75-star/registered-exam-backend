@@ -8541,7 +8541,7 @@ app.get(
 app.get(
   "/admin/roles",
   requireAuth,
-  requireAdminHierarchy(["admin"]),
+  requireAdminHierarchy(["admin","subadmin","manager","support"]),
   async (req, res) => {
     try {
       const { data, error } = await supabase
