@@ -8501,6 +8501,38 @@ app.post(
     }
   }
 );
+// ======================================================
+// ADMIN - GET CURRENT USER ROLE
+// GET /admin/my-role
+// ======================================================
+
+app.get(
+  "/admin/my-role",
+  requireAuth,
+  async (req, res) => {
+    try {
+      const roles = req.user?.roles || [];
+      const highest_role =
+        req.user?.highest_role || null;
+
+      return res.status(200).json({
+        success: true,
+        roles,
+        highest_role,
+      });
+    } catch (err) {
+      console.error(
+        "❌ GET /admin/my-role:",
+        err
+      );
+
+      return res.status(500).json({
+        success: false,
+        error: "Unable to load admin role",
+      });
+    }
+  }
+);
 // ============================================================
 // ADMIN - GET ALL ADMIN ROLES
 // GET /admin/roles
