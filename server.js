@@ -8501,7 +8501,947 @@ app.post(
     }
   }
 );
+// ============================================================
+// ADMIN - GET ALL ADMIN ROLES
+// GET /admin/roles
+// ============================================================
 
+app.get(
+  "/admin/roles",
+  requireAuth,
+  requireAdminHierarchy(["admin"]),
+  async (req, res) => {
+    try {
+      const { data, error } = await supabase
+        .from("admin_roles")
+        .select(`
+          id,
+          user_id,
+          role,
+          created_at,
+          users (
+            id,
+            name,
+            email
+          )
+        `)
+        .order("created_at", { ascending: false });
+
+      if (error) {
+        console.error("[Admin] GET /admin/roles:", error);
+
+        return res.status(500).json({
+          success: false,
+          error: error.message,
+        });
+      }
+
+      return res.status(200).json({
+        success: true,
+        roles: data || [],
+      });
+    } catch (err) {
+      console.error("[Admin] GET /admin/roles exception:", err);
+
+      return res.status(500).json({
+        success: false,
+        error: "Failed to fetch admin roles",
+      });
+    }
+  }
+);
+// ============================================================
+// POST /admin/roles/change
+//
+// Promote:
+// {
+//   "user_id": "TARGET_USER_UUID",
+//   "action": "promote"
+// }
+//
+// Demote:
+// {
+//   "user_id": "TARGET_USER_UUID",
+//   "action": "demote"
+// }
+//
+// ROLE HIERARCHY:
+//
+// user -> support -> manager -> subadmin -> admin
+//
+// PERMISSIONS:
+//
+// admin:
+//   can change user/support/manager/subadmin
+//   CANNOT change admin
+//
+// subadmin:
+//   can change user/support/manager
+//   CANNOT change subadmin/admin
+//
+// manager:
+//   can change user/support
+//   CANNOT change manager/subadmin/admin
+//
+// support:
+//   CANNOT change anyone
+//
+// ============================================================
+
+app.post(
+  "/admin/roles/change",
+  requireAuth,
+  requireAdminHierarchy([
+    "admin",
+    "subadmin",
+    "manager",
+  ]),
+  async (req, res) => {
+    try {
+      const { user_id, action } = req.body;
+
+      // ========================================================
+      // VALIDATION
+      // ========================================================
+
+      if (!user_id) {
+        return res.status(400).json({
+          success: false,
+          error: "user_id is required",
+        });
+      }
+
+      if (!["promote", "demote"].includes(action)) {
+        return res.status(400).json({
+          success: false,
+          error: "action must be promote or demote",
+        });
+      }
+
+      // ========================================================
+      // ROLE HIERARCHY
+      // ========================================================
+
+      const hierarchy = [
+        "user",
+        "support",
+        "manager",
+        "subadmin",
+        "admin",
+      ];
+
+      // ========================================================
+      // ACTOR
+      // ========================================================
+
+      const actorRole = req.user?.highest_role;
+
+      if (!actorRole) {
+        return res.status(403).json({
+          success: false,
+          error: "No valid admin role",
+        });
+      }
+
+      // Support is blocked by requireAdminHierarchy(), but keep
+      // this check here as an additional safety layer.
+      if (actorRole === "support") {
+        return res.status(403).json({
+          success: false,
+          error: "Support cannot change roles",
+        });
+      }
+
+      const actorLevel = hierarchy.indexOf(actorRole);
+
+      // ========================================================
+      // CANNOT CHANGE YOUR OWN ROLE
+      // ========================================================
+
+      if (req.user.id === user_id) {
+        return res.status(403).json({
+          success: false,
+          error: "You cannot change your own role",
+        });
+      }
+
+      // ========================================================
+      // GET TARGET USER
+      // ========================================================
+
+      const { data: targetUser, error: userError } =
+        await supabase
+          .from("users")
+          .select("id, name, email")
+          .eq("id", user_id)
+          .maybeSingle();
+
+      if (userError) {
+        console.error(
+          "[Admin Role] Target user lookup:",
+          userError
+        );
+
+        return res.status(500).json({
+          success: false,
+          error: userError.message,
+        });
+      }
+
+      if (!targetUser) {
+        return res.status(404).json({
+          success: false,
+          error: "User not found",
+        });
+      }
+
+      // ========================================================
+      // GET TARGET ADMIN ROLE
+      // ========================================================
+
+      const { data: roleRows, error: roleError } =
+        await supabase
+          .from("admin_roles")
+          .select("id, role, created_at")
+          .eq("user_id", user_id)
+          .order("created_at", {
+            ascending: false,
+          });
+
+      if (roleError) {
+        console.error(
+          "[Admin Role] Target role lookup:",
+          roleError
+        );
+
+        return res.status(500).json({
+          success: false,
+          error: roleError.message,
+        });
+      }
+
+      // ========================================================
+      // NO admin_roles ROW = USER
+      // ========================================================
+
+      let currentRole = "user";
+      let currentRoleRow = null;
+
+      if (roleRows?.length) {
+        /*
+         * Normally one effective role should exist.
+         * Find the highest one defensively.
+         */
+        for (const row of roleRows) {
+          if (
+            hierarchy.indexOf(row.role) >
+            hierarchy.indexOf(currentRole)
+          ) {
+            currentRole = row.role;
+            currentRoleRow = row;
+          }
+        }
+      }
+
+      const targetLevel = hierarchy.indexOf(currentRole);
+
+      // ========================================================
+      // ACTOR CANNOT CHANGE SAME OR HIGHER LEVEL
+      //
+      // admin     cannot change admin
+      // subadmin  cannot change subadmin/admin
+      // manager   cannot change manager/subadmin/admin
+      //
+      // This also prevents sideways role changes.
+      // ========================================================
+
+      if (targetLevel >= actorLevel) {
+        return res.status(403).json({
+          success: false,
+          error:
+            "You cannot change a user at the same or higher role level",
+        });
+      }
+
+      // ========================================================
+      // CALCULATE ONE-LEVEL CHANGE
+      // ========================================================
+
+      let newRole;
+
+      if (action === "promote") {
+        if (currentRole === "admin") {
+          return res.status(400).json({
+            success: false,
+            error: "User is already admin",
+          });
+        }
+
+        newRole = hierarchy[targetLevel + 1];
+      }
+
+      if (action === "demote") {
+        if (currentRole === "user") {
+          return res.status(400).json({
+            success: false,
+            error: "User is already a normal user",
+          });
+        }
+
+        newRole = hierarchy[targetLevel - 1];
+      }
+
+      if (!newRole) {
+        return res.status(400).json({
+          success: false,
+          error: "Invalid role transition",
+        });
+      }
+
+      // ========================================================
+      // ADD SUPPORT TO A NORMAL USER
+      //
+      // user -> support
+      // ========================================================
+
+      if (
+        action === "promote" &&
+        currentRole === "user" &&
+        newRole === "support"
+      ) {
+        const { data, error } = await supabase
+          .from("admin_roles")
+          .insert({
+            user_id,
+            role: "support",
+          })
+          .select(`
+            id,
+            user_id,
+            role,
+            created_at
+          `)
+          .single();
+
+        if (error) {
+          console.error(
+            "[Admin Role] user -> support:",
+            error
+          );
+
+          return res.status(400).json({
+            success: false,
+            error: error.message,
+          });
+        }
+
+        return res.status(201).json({
+          success: true,
+          action: "promote",
+          previous_role: "user",
+          new_role: "support",
+          user: targetUser,
+          role: data,
+        });
+      }
+
+      // ========================================================
+      // SUPPORT -> USER
+      //
+      // Delete admin_roles row completely.
+      // ========================================================
+
+      if (
+        action === "demote" &&
+        currentRole === "support" &&
+        newRole === "user"
+      ) {
+        if (!currentRoleRow) {
+          return res.status(500).json({
+            success: false,
+            error: "Support role record not found",
+          });
+        }
+
+        const { error } = await supabase
+          .from("admin_roles")
+          .delete()
+          .eq("id", currentRoleRow.id);
+
+        if (error) {
+          console.error(
+            "[Admin Role] support -> user:",
+            error
+          );
+
+          return res.status(500).json({
+            success: false,
+            error: error.message,
+          });
+        }
+
+        return res.status(200).json({
+          success: true,
+          action: "demote",
+          previous_role: "support",
+          new_role: "user",
+          user: targetUser,
+          role: null,
+        });
+      }
+
+      // ========================================================
+      // EXISTING STAFF ROLE
+      //
+      // support  -> manager
+      // manager  -> subadmin
+      // subadmin -> admin
+      //
+      // admin    -> subadmin
+      // subadmin -> manager
+      // manager  -> support
+      // ========================================================
+
+      if (!currentRoleRow) {
+        return res.status(500).json({
+          success: false,
+          error: "Current admin role record not found",
+        });
+      }
+
+      const { data, error } = await supabase
+        .from("admin_roles")
+        .update({
+          role: newRole,
+        })
+        .eq("id", currentRoleRow.id)
+        .select(`
+          id,
+          user_id,
+          role,
+          created_at
+        `)
+        .single();
+
+      if (error) {
+        console.error(
+          `[Admin Role] ${currentRole} -> ${newRole}:`,
+          error
+        );
+
+        return res.status(400).json({
+          success: false,
+          error: error.message,
+        });
+      }
+
+      return res.status(200).json({
+        success: true,
+        action,
+        previous_role: currentRole,
+        new_role: newRole,
+        user: targetUser,
+        role: data,
+      });
+
+    } catch (err) {
+      console.error(
+        "[Admin Role] /admin/roles/change:",
+        err
+      );
+
+      return res.status(500).json({
+        success: false,
+        error: "Failed to change user role",
+      });
+    }
+  }
+);
+app.get(
+  "/admin/recruiters",
+  requireAuth,
+  requireAdminHierarchy(["admin", "subadmin"]),
+  async (req, res) => {
+    try {
+      const { data, error } = await supabase
+        .from("recruiter_profiles")
+        .select("*")
+        .order("created_at", { ascending: false });
+
+      if (error) throw error;
+
+      res.json({
+        success: true,
+        recruiters: data || [],
+      });
+    } catch (err) {
+      res.status(500).json({
+        success: false,
+        error: err.message,
+      });
+    }
+  }
+);
+
+app.patch(
+  "/admin/recruiters/:id",
+  requireAuth,
+  requireAdminHierarchy(["admin", "subadmin"]),
+  async (req, res) => {
+    try {
+      const { data, error } = await supabase
+        .from("recruiter_profiles")
+        .update(req.body)
+        .eq("id", req.params.id)
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      res.json({
+        success: true,
+        recruiter: data,
+      });
+    } catch (err) {
+      res.status(500).json({
+        success: false,
+        error: err.message,
+      });
+    }
+  }
+);
+app.patch(
+  "/admin/recruiters/:id",
+  requireAuth,
+  requireAdminHierarchy(["admin", "subadmin"]),
+  async (req, res) => {
+    try {
+      const { data, error } = await supabase
+        .from("recruiter_profiles")
+        .update(req.body)
+        .eq("id", req.params.id)
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      res.json({
+        success: true,
+        recruiter: data,
+      });
+    } catch (err) {
+      res.status(500).json({
+        success: false,
+        error: err.message,
+      });
+    }
+  }
+);
+app.get(
+  "/admin/exams",
+  requireAuth,
+  requireAdminHierarchy(["admin", "subadmin"]),
+  async (req, res) => {
+    try {
+      const { data, error } = await supabase
+        .from("exams")
+        .select("*")
+        .order("created_at", { ascending: false });
+
+      if (error) throw error;
+
+      res.json({
+        success: true,
+        exams: data || [],
+      });
+    } catch (err) {
+      res.status(500).json({
+        success: false,
+        error: err.message,
+      });
+    }
+  }
+);
+
+app.get(
+  "/admin/exams/:id",
+  requireAuth,
+  requireAdminHierarchy(["admin", "subadmin"]),
+  async (req, res) => {
+    try {
+      const { data, error } = await supabase
+        .from("exams")
+        .select("*")
+        .eq("id", req.params.id)
+        .single();
+
+      if (error) throw error;
+
+      res.json({
+        success: true,
+        exam: data,
+      });
+    } catch (err) {
+      res.status(500).json({
+        success: false,
+        error: err.message,
+      });
+    }
+  }
+);
+
+app.post(
+  "/admin/exams",
+  requireAuth,
+  requireAdminHierarchy(["admin", "subadmin"]),
+  async (req, res) => {
+    try {
+      const { data, error } = await supabase
+        .from("exams")
+        .insert(req.body)
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      res.status(201).json({
+        success: true,
+        exam: data,
+      });
+    } catch (err) {
+      res.status(400).json({
+        success: false,
+        error: err.message,
+      });
+    }
+  }
+);
+
+app.patch(
+  "/admin/exams/:id",
+  requireAuth,
+  requireAdminHierarchy(["admin", "subadmin"]),
+  async (req, res) => {
+    try {
+      const { data, error } = await supabase
+        .from("exams")
+        .update(req.body)
+        .eq("id", req.params.id)
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      res.json({
+        success: true,
+        exam: data,
+      });
+    } catch (err) {
+      res.status(400).json({
+        success: false,
+        error: err.message,
+      });
+    }
+  }
+);
+
+app.post(
+  "/admin/exams",
+  requireAuth,
+  requireAdminHierarchy(["admin", "subadmin"]),
+  async (req, res) => {
+    try {
+      const { data, error } = await supabase
+        .from("exams")
+        .insert(req.body)
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      res.status(201).json({
+        success: true,
+        exam: data,
+      });
+    } catch (err) {
+      res.status(400).json({
+        success: false,
+        error: err.message,
+      });
+    }
+  }
+);
+app.patch(
+  "/admin/exams/:id",
+  requireAuth,
+  requireAdminHierarchy(["admin", "subadmin"]),
+  async (req, res) => {
+    try {
+      const { data, error } = await supabase
+        .from("exams")
+        .update(req.body)
+        .eq("id", req.params.id)
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      res.json({
+        success: true,
+        exam: data,
+      });
+    } catch (err) {
+      res.status(400).json({
+        success: false,
+        error: err.message,
+      });
+    }
+  }
+);
+app.get(
+  "/admin/exams/:examId/papers",
+  requireAuth,
+  requireAdminHierarchy(["admin", "subadmin"]),
+  async (req, res) => {
+    try {
+      const { data, error } = await supabase
+        .from("exam_papers")
+        .select("*")
+        .eq("exam_id", req.params.examId)
+        .order("paper_date", { ascending: true });
+
+      if (error) throw error;
+
+      res.json({
+        success: true,
+        papers: data || [],
+      });
+    } catch (err) {
+      res.status(500).json({
+        success: false,
+        error: err.message,
+      });
+    }
+  }
+);
+
+app.post(
+  "/admin/exams/:examId/papers",
+  requireAuth,
+  requireAdminHierarchy(["admin", "subadmin"]),
+  async (req, res) => {
+    try {
+      const { paper_date, paper_name, total_marks } = req.body;
+
+      const { data, error } = await supabase
+        .from("exam_papers")
+        .insert({
+          exam_id: req.params.examId,
+          paper_date,
+          paper_name,
+          total_marks,
+        })
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      res.status(201).json({
+        success: true,
+        paper: data,
+      });
+    } catch (err) {
+      res.status(400).json({
+        success: false,
+        error: err.message,
+      });
+    }
+  }
+);
+
+app.patch(
+  "/admin/exam-papers/:id",
+  requireAuth,
+  requireAdminHierarchy(["admin", "subadmin"]),
+  async (req, res) => {
+    try {
+      const { data, error } = await supabase
+        .from("exam_papers")
+        .update(req.body)
+        .eq("id", req.params.id)
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      res.json({
+        success: true,
+        paper: data,
+      });
+    } catch (err) {
+      res.status(400).json({
+        success: false,
+        error: err.message,
+      });
+    }
+  }
+);
+
+app.post(
+  "/admin/exams/:examId/papers",
+  requireAuth,
+  requireAdminHierarchy(["admin", "subadmin"]),
+  async (req, res) => {
+    try {
+      const { paper_date, paper_name, total_marks } = req.body;
+
+      const { data, error } = await supabase
+        .from("exam_papers")
+        .insert({
+          exam_id: req.params.examId,
+          paper_date,
+          paper_name,
+          total_marks,
+        })
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      res.status(201).json({
+        success: true,
+        paper: data,
+      });
+    } catch (err) {
+      res.status(400).json({
+        success: false,
+        error: err.message,
+      });
+    }
+  }
+);
+
+app.patch(
+  "/admin/exam-papers/:id",
+  requireAuth,
+  requireAdminHierarchy(["admin", "subadmin"]),
+  async (req, res) => {
+    try {
+      const { data, error } = await supabase
+        .from("exam_papers")
+        .update(req.body)
+        .eq("id", req.params.id)
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      res.json({
+        success: true,
+        paper: data,
+      });
+    } catch (err) {
+      res.status(400).json({
+        success: false,
+        error: err.message,
+      });
+    }
+  }
+);
+app.get(
+  "/admin/change-requests",
+  requireAuth,
+  requireAdminHierarchy(["admin", "subadmin"]),
+  async (req, res) => {
+    try {
+      const { data, error } = await supabase
+        .from("drive_change_requests")
+        .select("*")
+        .order("created_at", { ascending: false });
+
+      if (error) throw error;
+
+      res.json({
+        success: true,
+        requests: data || [],
+      });
+    } catch (err) {
+      res.status(500).json({
+        success: false,
+        error: err.message,
+      });
+    }
+  }
+);
+
+app.patch(
+  "/admin/change-requests/:id",
+  requireAuth,
+  requireAdminHierarchy(["admin", "subadmin"]),
+  async (req, res) => {
+    try {
+      const { status, review_message } = req.body;
+
+      const { data, error } = await supabase
+        .from("drive_change_requests")
+        .update({
+          status,
+          review_message,
+          reviewed_by: req.user.id,
+          reviewed_at: new Date().toISOString(),
+        })
+        .eq("id", req.params.id)
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      res.json({
+        success: true,
+        request: data,
+      });
+    } catch (err) {
+      res.status(400).json({
+        success: false,
+        error: err.message,
+      });
+    }
+  }
+);
+app.patch(
+  "/admin/change-requests/:id",
+  requireAuth,
+  requireAdminHierarchy(["admin", "subadmin"]),
+  async (req, res) => {
+    try {
+      const { status, review_message } = req.body;
+
+      const { data, error } = await supabase
+        .from("drive_change_requests")
+        .update({
+          status,
+          review_message,
+          reviewed_by: req.user.id,
+          reviewed_at: new Date().toISOString(),
+        })
+        .eq("id", req.params.id)
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      res.json({
+        success: true,
+        request: data,
+      });
+    } catch (err) {
+      res.status(400).json({
+        success: false,
+        error: err.message,
+      });
+    }
+  }
+);
 // ======================================================
 // GET EXAM RESULT BY ROLL NUMBER
 //
